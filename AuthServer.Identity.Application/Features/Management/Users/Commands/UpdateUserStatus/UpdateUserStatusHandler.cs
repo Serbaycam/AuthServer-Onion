@@ -1,58 +1,50 @@
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Security;
 using AuthServer.Identity.Application.Wrappers;
 using AuthServer.Identity.Domain.Entities;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 
-namespace AuthServer.Identity.Application.Features.Management.Users.Commands.UpdateUserStatus
+namespace AuthServer.Identity.Application.Features.Management.Users.Commands.UpdateUserStatus;
+
+public sealed class UpdateUserStatusHandler(
+    UserManager<AppUser> userManager,
+    IUserSessionState sessionState,
+    IAuditService auditService,
+    ICurrentUserService currentUserService)
+    : IRequestHandler<UpdateUserStatusCommand, ServiceResponse<bool>>
 {
-    public class UpdateUserStatusHandler : IRequestHandler<UpdateUserStatusCommand, ServiceResponse<bool>>
+    public async Task<ServiceResponse<bool>> Handle(UpdateUserStatusCommand request, CancellationToken cancellationToken)
     {
-        private readonly UserManager<AppUser> _userManager;
-        private readonly IApplicationDbContext _context;
-        private readonly IUserSessionState _sessionState;
-        private readonly IAuditService _auditService;
-        private readonly ICurrentUserService _currentUserService;
+        await using var session = await sessionState.LockAsync([request.UserId], cancellationToken);
+        var user = session.FindUser(request.UserId);
+        if (user == null) return new ServiceResponse<bool>("Kullanıcı bulunamadı.");
 
-        public UpdateUserStatusHandler(UserManager<AppUser> userManager, IApplicationDbContext context,
-            IUserSessionState sessionState, IAuditService auditService, ICurrentUserService currentUserService)
-        {
-            _userManager = userManager;
-            _context = context;
-            _sessionState = sessionState;
-            _auditService = auditService;
-            _currentUserService = currentUserService;
-        }
+        if (!request.IsActive && await AdministratorGuard.IsLastActiveAdministratorAsync(userManager, user))
+            return new ServiceResponse<bool>("Son aktif yönetici pasifleştirilemez.");
 
-        public async Task<ServiceResponse<bool>> Handle(UpdateUserStatusCommand request, CancellationToken cancellationToken)
-        {
-            await using var session = await _sessionState.LockAsync([request.UserId], cancellationToken);
-            var user = session.FindUser(request.UserId);
-            if (user == null) return new ServiceResponse<bool>("Kullanıcı bulunamadı.");
+        var before = new { isActive = user.IsActive };
+        user.IsActive = request.IsActive;
 
-            if (!request.IsActive && await AuthServer.Identity.Application.Security.AdministratorGuard.IsLastActiveAdministratorAsync(_userManager, user))
-                return new ServiceResponse<bool>("Son aktif yönetici pasifleştirilemez.");
+        var result = await userManager.UpdateAsync(user);
+        if (!result.Succeeded)
+            return ServiceResponse<bool>.Fail("Güncelleme sırasında hata oluştu.", result.Errors.Select(e => e.Description).ToList());
 
-            var before = new { isActive = user.IsActive };
-            user.IsActive = request.IsActive;
+        IReadOnlyList<Guid> revoked = [];
+        if (!request.IsActive)
+            revoked = await sessionState.RevokeAllAsync(
+                user, "User deactivated by admin", currentUserService.IpAddress, cancellationToken);
 
-            var result = await _userManager.UpdateAsync(user);
-            if (result.Succeeded)
-            {
-                IReadOnlyList<Guid> revoked = [];
-                if (!request.IsActive)
-                    revoked = await _sessionState.RevokeAllAsync(user, "User deactivated by admin",
-                        _currentUserService.IpAddress, cancellationToken);
-                await _context.SaveChangesAsync(cancellationToken);
-                await _auditService.LogAsync(_currentUserService.UserId ?? "System", "UpdateUserStatusCommand",
-                    "AppUser", user.Id.ToString(),
-                    new { before, after = new { isActive = user.IsActive }, revokedSessionIds = revoked },
-                    _currentUserService.IpAddress ?? "Unknown", cancellationToken);
-                await session.CommitAsync(cancellationToken);
-                return new ServiceResponse<bool>(true, $"Kullanıcı durumu {(request.IsActive ? "Aktif" : "Pasif")} olarak güncellendi.");
-            }
+        await auditService.LogAsync(
+            currentUserService.UserId ?? "System",
+            "UpdateUserStatusCommand",
+            "AppUser",
+            user.Id.ToString(),
+            new { before, after = new { isActive = user.IsActive }, revokedSessionIds = revoked },
+            currentUserService.IpAddress ?? "Unknown",
+            cancellationToken);
+        await session.CommitAsync(cancellationToken);
 
-            return new ServiceResponse<bool>("Güncelleme sırasında hata oluştu.");
-        }
+        return new ServiceResponse<bool>(true, $"Kullanıcı durumu {(request.IsActive ? "Aktif" : "Pasif")} olarak güncellendi.");
     }
 }

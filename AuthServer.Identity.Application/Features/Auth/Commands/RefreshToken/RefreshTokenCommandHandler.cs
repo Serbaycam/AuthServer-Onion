@@ -1,6 +1,6 @@
-using AuthServer.Identity.Application.Security;
 using AuthServer.Identity.Application.Dtos;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Security;
 using AuthServer.Identity.Application.Wrappers;
 using AuthServer.Identity.Domain.Entities;
 using MediatR;
@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 namespace AuthServer.Identity.Application.Features.Auth.Commands.RefreshToken;
 
 public sealed class RefreshTokenCommandHandler(ITokenService tokens, IApplicationDbContext db,
-    UserManager<AppUser> users, ICurrentUserService actor, IUserSessionState sessionState)
+    UserManager<AppUser> users, ICurrentUserService actor, IUserSessionState sessionState,
+    IAuditService audit)
     : IRequestHandler<RefreshTokenCommand, ServiceResponse<TokenDto>>
 {
     public async Task<ServiceResponse<TokenDto>> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
@@ -28,8 +29,10 @@ public sealed class RefreshTokenCommandHandler(ITokenService tokens, IApplicatio
         // Preserve user-wide replay policy; the epoch also covers concurrent, previously invisible sessions.
         if (incoming.RevokedDate != null)
         {
-            await sessionState.RevokeAllAsync(user, "Attempted reuse of revoked token", actor.IpAddress, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
+            var revokedIds = await sessionState.RevokeAllAsync(user, "Attempted reuse of revoked token", actor.IpAddress, cancellationToken);
+            await audit.LogAsync(user.Id.ToString(), "RefreshTokenReplayDetected", "AppUser", user.Id.ToString(),
+                new { familyId = incoming.FamilyId, replayedSessionId = incoming.Id, revokedSessionCount = revokedIds.Count },
+                actor.IpAddress ?? "Unknown", cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Denied("Güvenlik ihlali: Kullanılmış token tekrar denendi. Tüm oturumlar kapatıldı.");
         }
@@ -47,16 +50,18 @@ public sealed class RefreshTokenCommandHandler(ITokenService tokens, IApplicatio
             return Denied("Oturum yenilenemedi.");
         var sid = Guid.NewGuid();
         var token = await tokens.CreateTokenAsync(user, await users.GetRolesAsync(user), sid, incoming.AbsoluteExpiresAt);
-        if (token.RefreshTokenExpiration <= DateTime.UtcNow || token.AccessTokenExpiration <= DateTime.UtcNow)
+        var now = DateTime.UtcNow;
+        if (token.RefreshTokenExpiration <= now || token.AccessTokenExpiration <= now)
             return Denied("Oturum süresi dolmuş. Lütfen tekrar giriş yapın.");
-        incoming.RevokedDate = DateTime.UtcNow;
+        var nextHash = RefreshTokenHash.Compute(token.RefreshToken);
+        incoming.RevokedDate = now;
         incoming.RevokedByIp = actor.IpAddress;
         incoming.ReasonRevoked = "Replaced by new token";
-        incoming.ReplacedByToken = RefreshTokenHash.Compute(token.RefreshToken);
-        db.RefreshTokens.Add(new AuthServer.Identity.Domain.Entities.RefreshToken
+        incoming.ReplacedByToken = nextHash;
+        db.RefreshTokens.Add(new Domain.Entities.RefreshToken
         {
-            Id = sid, UserId = user.Id, Token = RefreshTokenHash.Compute(token.RefreshToken),
-            Expires = token.RefreshTokenExpiration, CreatedDate = DateTime.UtcNow,
+            Id = sid, UserId = user.Id, Token = nextHash,
+            Expires = token.RefreshTokenExpiration, CreatedDate = now,
             CreatedByIp = actor.IpAddress ?? "Unknown", SecurityStamp = incoming.SecurityStamp,
             FamilyId = incoming.FamilyId, FamilyCreatedAt = incoming.FamilyCreatedAt,
             AbsoluteExpiresAt = incoming.AbsoluteExpiresAt

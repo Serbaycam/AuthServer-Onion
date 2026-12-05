@@ -1,13 +1,13 @@
-using AuthServer.Identity.Application.Wrappers;
+using System.ComponentModel.DataAnnotations;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Wrappers;
 using MediatR;
 
-namespace AuthServer.Identity.Application.Features.Management.Roles.Commands.CreateRole
+namespace AuthServer.Identity.Application.Features.Management.Roles.Commands.CreateRole;
+
+public class CreateRoleCommand : IRequest<ServiceResponse<string>>, IManagementCommand
 {
-    public class CreateRoleCommand : IRequest<ServiceResponse<string>>, IManagementCommand
-    {
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        public string RoleName { get; set; }
-    }
+    [Required]
+    [StringLength(256)]
+    public string RoleName { get; set; } = string.Empty;
 }

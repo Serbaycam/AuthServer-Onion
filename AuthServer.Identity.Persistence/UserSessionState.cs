@@ -24,11 +24,13 @@ public sealed class UserSessionState(AppDbContext db, UserManager<AppUser> users
             var locked = new Dictionary<Guid, AppUser>();
             foreach (var id in userIds.Distinct().OrderBy(id => id))
             {
+                var wasTracked = db.ChangeTracker.Entries<AppUser>().Any(e => e.Entity.Id == id);
                 var user = await db.Users.FromSqlInterpolated($"SELECT * FROM \"AspNetUsers\" WHERE \"Id\" = {id} FOR UPDATE")
                     .SingleOrDefaultAsync(cancellationToken);
                 if (user == null) continue;
-                // Authentication/UserManager may already have tracked this account before the lock.
-                await db.Entry(user).ReloadAsync(cancellationToken);
+                // Authentication/UserManager may already have tracked a stale copy before acquiring the lock.
+                if (wasTracked)
+                    await db.Entry(user).ReloadAsync(cancellationToken);
                 locked.Add(id, user);
                 heldUsers.Add(id);
             }

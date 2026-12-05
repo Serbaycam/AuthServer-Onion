@@ -1,26 +1,24 @@
 :root {
-  /* Dynamic, sleek dark theme variables */
   --bg-dark: #0f172a;
   --bg-card: rgba(30, 41, 59, 0.7);
   --bg-hover: rgba(51, 65, 85, 0.8);
   --primary: #3b82f6;
   --primary-hover: #2563eb;
-  --secondary: #ec4899;
-  --accent: #8b5cf6;
+  --primary-text: #93c5fd;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
-  --border-color: rgba(148, 163, 184, 0.2);
+  --border-color: rgba(148, 163, 184, 0.25);
   --danger: #ef4444;
-  --success: #10b981;
-  --warning: #f59e0b;
-  
-  --font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
+  --danger-text: #fca5a5;
+  --success: #34d399;
+
+  --font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --radius-lg: 16px;
   --radius-md: 12px;
   --radius-sm: 8px;
-  --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   --shadow-glass: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --border-glass: 1px solid rgba(255, 255, 255, 0.05);
+  --border-glass: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 * {
@@ -46,7 +44,6 @@ body {
   width: 100%;
 }
 
-/* Typography elements */
 h1, h2, h3, h4, h5, h6 {
   color: var(--text-main);
   font-weight: 600;
@@ -54,16 +51,15 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 a {
-  color: var(--primary);
+  color: var(--primary-text);
   text-decoration: none;
   transition: var(--transition);
 }
 
 a:hover {
-  color: var(--primary-hover);
+  color: #bfdbfe;
 }
 
-/* Glassmorphism Utilities */
 .glass-panel {
   background: var(--bg-card);
   backdrop-filter: blur(16px);
@@ -73,15 +69,6 @@ a:hover {
   box-shadow: var(--shadow-glass);
 }
 
-/* Common Layouts */
-.container {
-  width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 2rem;
-}
-
-/* Button Styles */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -104,7 +91,7 @@ a:hover {
 
 .btn-primary {
   background-color: var(--primary);
-  color: white;
+  color: #ffffff;
   box-shadow: 0 4px 14px 0 rgba(59, 130, 246, 0.39);
 }
 
@@ -115,14 +102,15 @@ a:hover {
 }
 
 .btn-danger {
-  background-color: transparent;
-  color: var(--danger);
-  border: 1px solid var(--danger);
+  background-color: rgba(239, 68, 68, 0.08);
+  color: var(--danger-text);
+  border: 1px solid rgba(248, 113, 113, 0.6);
 }
 
 .btn-danger:not(:disabled):hover {
   background-color: var(--danger);
-  color: white;
+  border-color: var(--danger);
+  color: #ffffff;
 }
 
 .btn-outline {
@@ -135,7 +123,6 @@ a:hover {
   background-color: var(--bg-hover);
 }
 
-/* Inputs and Forms */
 .form-group {
   margin-bottom: 1.5rem;
 }
@@ -162,10 +149,13 @@ a:hover {
 .form-control:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
 }
 
-/* Tables */
+.form-control[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
 .table-container {
   width: 100%;
   overflow-x: auto;
@@ -205,44 +195,40 @@ tr:hover td {
   background-color: rgba(255, 255, 255, 0.02);
 }
 
-/* Badges */
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.25rem 0.6rem;
+  padding: 0.25rem 0.65rem;
   border-radius: 9999px;
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 
-.badge-success { background-color: rgba(16, 185, 129, 0.15); color: var(--success); }
-.badge-danger { background-color: rgba(239, 68, 68, 0.15); color: var(--danger); }
-.badge-warning { background-color: rgba(245, 158, 11, 0.15); color: var(--warning); }
-.badge-primary { background-color: rgba(59, 130, 246, 0.15); color: var(--primary); }
+.badge-success { background-color: rgba(16, 185, 129, 0.16); color: var(--success); }
+.badge-danger { background-color: rgba(239, 68, 68, 0.16); color: var(--danger-text); }
+.badge-primary { background-color: rgba(59, 130, 246, 0.18); color: var(--primary-text); }
 
-/* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-dark); 
+  background: var(--bg-dark);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--bg-hover); 
+  background: var(--bg-hover);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted); 
+  background: var(--text-muted);
 }
 
-/* Utility Animations */
 .fade-in {
-  animation: fadeIn 0.4s ease-out forwards;
+  animation: fadeIn 0.35s ease-out forwards;
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }

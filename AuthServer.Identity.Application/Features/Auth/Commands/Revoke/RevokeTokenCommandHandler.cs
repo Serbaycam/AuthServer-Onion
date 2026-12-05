@@ -11,6 +11,8 @@ public sealed class RevokeTokenCommandHandler(IApplicationDbContext db, ICurrent
 {
     public async Task<ServiceResponse<bool>> Handle(RevokeTokenCommand request, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.Token))
+            return new ServiceResponse<bool>(true, "Oturum kapatıldı.");
         var hash = RefreshTokenHash.Compute(request.Token);
         var ownerId = await db.RefreshTokens.AsNoTracking().Where(session => session.Token == hash)
             .Select(session => (Guid?)session.UserId).SingleOrDefaultAsync(cancellationToken);

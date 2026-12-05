@@ -181,7 +181,23 @@ Bu düzeltme sonrası iki refresh yarış testi **2/2 başarılı**, 16 saniye. 
 
 Panel build/lint ve **16/16 test** geçti; npm audit **0**, NuGet altı proje vulnerable taraması **0 bildirim**. Uygulama paket sürümleri B turunda değiştirilmedi. Panel kaydı 26.11.2026 14:24 (İstanbul); NuGet çıktısı `artifacts/nuget-audit-b-stage.log`.
 
-Son tam B koşusu **68/68 başarılı, 0 başarısız/0 atlanan**, süre **3 dakika 48 saniye**, runner exit **0**, pg_ctl status/stop **0**. Panelin 16 testiyle toplam **84/84 test** başarılıdır. Son runtime kaynakları bu koşudan sonra değiştirilmedi. Kanıt: `artifacts/test-runs/20261126T113213485Z-a1ebe6b3fbed4becae03f4a2aa0a30b4/results/backend.trx`; aynı run'da `tests.log`, `summary.json`, PostgreSQL logları ve `verification.json` korunur. Son kontrol: cleanupWarnings boş; postmaster.pid/geçici parola dosyası yok; 55432 listener sayısı 0. Kalan nullable derleyici borcu C3'tedir; Docker/Nginx runtime ve gerçek browser E2E bu yerel doğrulama kapsamında çalıştırılmamıştır. B turunda önceki geçici dosya temizliği politika engeli yeniden denenmemiştir; yeni test sonuçları da Git dışında artifacts altında tutulur.
+Son tam B koşusu **68/68 başarılı, 0 başarısız/0 atlanan**, süre **3 dakika 48 saniye**, runner exit **0**, pg_ctl status/stop **0**. Panelin 16 testiyle toplam **84/84 test** başarılıdır.
+
+### Üçüncü refactoring turu — C1–C4, F1 ve D4/D8 (6 Aralık 2026)
+
+`cf7113c` sürümü üzerinde kapsamlı backend, frontend, veritabanı ve konteyner denetimi yapılarak C aşaması, F1 readiness/konteyner sertleştirme ve D4/D8 panel iyileştirmeleri tamamlandı:
+
+| Alan | Başlangıç (`cf7113c`) | Son durum (6 Aralık 2026) |
+|---|---|---|
+| Backend derleyici uyarıları | 66 uyarı (CS8618/8601/8602/8620/8625) | **0 uyarı, 0 hata** (`Directory.Build.props` ile `TreatWarningsAsErrors=true`) |
+| Mimari sınırlar | `Application` içinde kullanılmayan `JwtBearer`, 2 global namespace sınıfı, `AdminSessionController` içinde somut `AppDbContext`, `GlobalExceptionMiddleware` içinde `Npgsql`, 3 kopya `Permissions` reflection | `Permissions.All`/`AllSet`, `RoleNames`, `ITransientFaultDetector`, `IApplicationDbContext`, temiz katman referansları |
+| Sorgu verimliliği & ölçek | `GetUsersWithRoles` 1+N sorgu, `GetActiveSessions` tam `AspNetUsers` satırı çekimi, `GetDashboardStats` `Id.ToString()` taraması, `PermissionAuthorizationHandler` 1+2N sorgu, eksik indeksler | Tek batched join / projeksiyon, 0 N+1 (`SqlQueryCounterInterceptor` ile doğrulandı), 3 yeni sunucu sayfalamalı uç (`/users`, `/sessions`, `/audit/logs`), `20261205212108_PerformanceIndexesAndColumnConstraints` migration |
+| Doğrulama & iş kuralları | `Guid.Empty` serbest, `AssignRoles` duplikasyon hatası, `DeleteRole` kullanımda rolü siliyordu, `429` boş gövde, replay audit yok | `ValidationBehavior` + `[NotEmptyGuid]`, `AssignRoles` trim/dedup/diff, `DeleteRole` atanmış rol koruması, `429` `Retry-After` + JSON gövde, `RefreshTokenReplayDetected` audit |
+| Operasyon & konteyner | Health endpoint yok, API Dockerfile root + çift build, kök `.dockerignore` yok, Nginx cache/gzip/başlıklar eksik | `/health/live` & `/health/ready`, tek aşamalı non-root `$APP_UID` API Dockerfile + `HEALTHCHECK`, Compose `service_healthy` zinciri, sertleştirilmiş `nginx.conf` (`nginx -t` geçti) |
+| Panel güvenliği & kalite | `npm audit` 4 yeni açık (1 critical, 1 high), istemci sayfalaması, audit ekranı yok, dirty role uyarısı yok, stale-401 yarışı, açık `"strict"` yok | `npm audit` **0 açık**, açık `"strict": true`, `Users`/`Sessions` sunucu sayfalaması, yeni `AuditLogs` ekranı, `Roles` dirty guard, `fieldErrors`, WCAG AA kontrast, görünürlük duyarlı polling |
+| Test kanıtı (.NET 10.0.404, PG 16, Node 26) | 68 backend + 16 panel = 84 test | **78/78 backend** (36 sn) + **25/25 panel** (1.3 sn) = **103/103 test**, NuGet **0**, npm audit **0**, Compose & `nginx -t` **geçti** |
+
+Kalan açık ürün kapsamı: self-service e-posta doğrulama/parola kurtarma (D1/D2), MFA yaşam döngüsü (D3), çoklu uygulama/tenant izin kataloğu (D6), OIDC/OAuth2/SSO & JWKS (E), dağıtık rate limit/metrikler/yedek otomasyonu ve gerçek tarayıcı E2E (F2–F8).
 
 ## Önceki belgeler nasıl okunmalı?
 

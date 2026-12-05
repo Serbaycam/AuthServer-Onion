@@ -1,44 +1,48 @@
-﻿using AuthServer.Identity.Application.Wrappers;
-using AuthServer.Identity.Application.Interfaces;
+﻿using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Wrappers;
+using AuthServer.Identity.Domain.Constants;
 using AuthServer.Identity.Domain.Entities;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
-namespace AuthServer.Identity.Application.Features.Management.Roles.Commands.DeleteRole
+namespace AuthServer.Identity.Application.Features.Management.Roles.Commands.DeleteRole;
+
+public sealed class DeleteRoleHandler(
+    RoleManager<AppRole> roleManager,
+    IApplicationDbContext context,
+    IAuditService auditService,
+    ICurrentUserService currentUserService)
+    : IRequestHandler<DeleteRoleCommand, ServiceResponse<bool>>
 {
-    public class DeleteRoleHandler : IRequestHandler<DeleteRoleCommand, ServiceResponse<bool>>
+    public async Task<ServiceResponse<bool>> Handle(DeleteRoleCommand request, CancellationToken cancellationToken)
     {
-        private readonly RoleManager<AppRole> _roleManager;
-        private readonly IAuditService _auditService;
-        private readonly ICurrentUserService _currentUserService;
+        var role = await roleManager.FindByIdAsync(request.RoleId.Trim());
+        if (role == null) return new ServiceResponse<bool>("Rol bulunamadı.");
 
-        public DeleteRoleHandler(RoleManager<AppRole> roleManager, IAuditService auditService, ICurrentUserService currentUserService)
-        {
-            _roleManager = roleManager;
-            _auditService = auditService;
-            _currentUserService = currentUserService;
-        }
+        if (role.Name != null && RoleNames.ProtectedSystemRoles.Contains(role.Name))
+            return new ServiceResponse<bool>("Bu temel sistem rolü silinemez.");
 
-        public async Task<ServiceResponse<bool>> Handle(DeleteRoleCommand request, CancellationToken cancellationToken)
-        {
-            var role = await _roleManager.FindByIdAsync(request.RoleId);
-            if (role == null) return new ServiceResponse<bool>("Rol bulunamadı.");
+        var hasAssignedUsers = await context.UserRoles
+            .AsNoTracking()
+            .AnyAsync(ur => ur.RoleId == role.Id, cancellationToken);
+        if (hasAssignedUsers)
+            return new ServiceResponse<bool>("Kullanıcılara atanmış bir rol silinemez. Önce kullanıcıların rolünü değiştirin.");
 
-            // Temel rolleri silmeyi engelleyebilirsin (Opsiyonel Güvenlik)
-            if (role.Name == "SuperAdmin" || role.Name == "Basic")
-                return new ServiceResponse<bool>("Bu temel sistem rolü silinemez.");
+        var before = new { name = role.Name };
+        var result = await roleManager.DeleteAsync(role);
+        if (!result.Succeeded)
+            return ServiceResponse<bool>.Fail("Silme işlemi başarısız.", result.Errors.Select(e => e.Description).ToList());
 
-            var before = new { name = role.Name };
-            var result = await _roleManager.DeleteAsync(role);
-            if (result.Succeeded)
-            {
-                await _auditService.LogAsync(_currentUserService.UserId ?? "System", "DeleteRoleCommand", "AppRole",
-                    role.Id.ToString(), new { before, after = (object?)null },
-                    _currentUserService.IpAddress ?? "Unknown", cancellationToken);
-                return new ServiceResponse<bool>(true, "Rol silindi.");
-            }
+        await auditService.LogAsync(
+            currentUserService.UserId ?? "System",
+            "DeleteRoleCommand",
+            "AppRole",
+            role.Id.ToString(),
+            new { before, after = (object?)null },
+            currentUserService.IpAddress ?? "Unknown",
+            cancellationToken);
 
-            return new ServiceResponse<bool>("Silme işlemi başarısız.");
-        }
+        return new ServiceResponse<bool>(true, "Rol silindi.");
     }
 }
