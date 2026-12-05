@@ -1,86 +1,99 @@
 using AuthServer.Identity.Application.Interfaces;
 using AuthServer.Identity.Application.Wrappers;
+using AuthServer.Identity.Domain.Constants;
 using AuthServer.Identity.Domain.Entities;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
-namespace AuthServer.Identity.Application.Features.Management.Users.Commands.CreateUserByAdmin
+namespace AuthServer.Identity.Application.Features.Management.Users.Commands.CreateUserByAdmin;
+
+public sealed class CreateUserByAdminHandler(
+    UserManager<AppUser> userManager,
+    RoleManager<AppRole> roleManager,
+    IAuditService auditService,
+    ICurrentUserService currentUserService)
+    : IRequestHandler<CreateUserByAdminCommand, ServiceResponse<Guid>>
 {
-    public class CreateUserByAdminHandler : IRequestHandler<CreateUserByAdminCommand, ServiceResponse<Guid>>
+    public async Task<ServiceResponse<Guid>> Handle(CreateUserByAdminCommand request, CancellationToken cancellationToken)
     {
-        private readonly UserManager<AppUser> _userManager;
-        private readonly RoleManager<AppRole> _roleManager;
-        private readonly IAuditService _auditService;
-        private readonly ICurrentUserService _currentUserService;
+        var firstName = request.FirstName.Trim();
+        var lastName = request.LastName.Trim();
+        var email = request.Email.Trim();
 
-        public CreateUserByAdminHandler(UserManager<AppUser> userManager, RoleManager<AppRole> roleManager, IAuditService auditService, ICurrentUserService currentUserService)
+        if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+            return new ServiceResponse<Guid>("Ad ve soyad alanları boş olamaz.");
+
+        var requestedRoles = request.Roles?
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+        if (requestedRoles.Count == 0)
+            requestedRoles.Add(RoleNames.Basic);
+
+        // Single batched role lookup instead of N+1 RoleExistsAsync calls.
+        var normalizedRequested = requestedRoles
+            .Select(r => roleManager.NormalizeKey(r))
+            .ToList();
+        var existingRoles = await roleManager.Roles
+            .AsNoTracking()
+            .Where(r => r.NormalizedName != null && normalizedRequested.Contains(r.NormalizedName))
+            .Select(r => new { r.NormalizedName, r.Name })
+            .ToListAsync(cancellationToken);
+
+        var canonicalRoles = new List<string>(requestedRoles.Count);
+        foreach (var roleName in requestedRoles)
         {
-            _userManager = userManager;
-            _roleManager = roleManager;
-            _auditService = auditService;
-            _currentUserService = currentUserService;
+            var normalized = roleManager.NormalizeKey(roleName);
+            var matched = existingRoles.FirstOrDefault(r => r.NormalizedName == normalized);
+            if (matched?.Name == null)
+                return new ServiceResponse<Guid>("Rol bulunamadı.");
+            canonicalRoles.Add(matched.Name);
         }
 
-        public async Task<ServiceResponse<Guid>> Handle(CreateUserByAdminCommand request, CancellationToken cancellationToken)
+        var userExists = await userManager.FindByEmailAsync(email);
+        if (userExists != null)
+            return new ServiceResponse<Guid>("Bu email adresi zaten kullanımda.");
+
+        var user = new AppUser
         {
-            request.Roles = request.Roles?.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new();
-            if (request.Roles.Count == 0) request.Roles.Add("Basic");
-            foreach (var role in request.Roles)
-                if (!await _roleManager.RoleExistsAsync(role)) return new ServiceResponse<Guid>("Rol bulunamadı.");
-            // 1. Email kontrolü
-            var userExists = await _userManager.FindByEmailAsync(request.Email);
-            if (userExists != null)
-                return new ServiceResponse<Guid>("Bu email adresi zaten kullanımda.");
+            Email = email,
+            UserName = email,
+            FirstName = firstName,
+            LastName = lastName,
+            IsActive = true,
+            EmailConfirmed = true
+        };
 
-            // 2. User nesnesini oluştur
-            var user = new AppUser
+        var result = await userManager.CreateAsync(user, request.Password);
+        if (!result.Succeeded)
+            return ServiceResponse<Guid>.Fail("Kullanıcı oluşturulamadı.", result.Errors.Select(e => e.Description).ToList());
+
+        var roleResult = await userManager.AddToRolesAsync(user, canonicalRoles);
+        if (!roleResult.Succeeded)
+            return ServiceResponse<Guid>.Fail("Roller atanamadı.", roleResult.Errors.Select(e => e.Description).ToList());
+
+        await auditService.LogAsync(
+            currentUserService.UserId ?? "System",
+            "CreateUserByAdmin",
+            "AppUser",
+            user.Id.ToString(),
+            new
             {
-                Email = request.Email,
-                UserName = request.Email,
-                FirstName = request.FirstName,
-                LastName = request.LastName,
-                IsActive = true,
-                EmailConfirmed = true // Yönetici oluşturduğu için onaylı varsayıyoruz
-            };
-
-            // 3. Veritabanına kaydet
-            var result = await _userManager.CreateAsync(user, request.Password);
-
-            if (!result.Succeeded)
-            {
-                var errors = result.Errors.Select(e => e.Description).ToList();
-                var response = new ServiceResponse<Guid>("Kullanıcı oluşturulamadı.");
-                response.Errors = errors;
-                return response;
-            }
-
-            // 4. Rol Atama
-            // Eğer rol listesi boşsa "Basic" ata
-            if (request.Roles == null || !request.Roles.Any()) request.Roles = new List<string> { "Basic" };
-
-            var roleResult = await _userManager.AddToRolesAsync(user, request.Roles.Distinct(StringComparer.OrdinalIgnoreCase));
-            if (!roleResult.Succeeded) return new ServiceResponse<Guid>("Roller atanamadı.") { Errors = roleResult.Errors.Select(e => e.Description).ToList() };
-
-            // 5. Audit Log
-            await _auditService.LogAsync(
-                _currentUserService.UserId ?? "System",
-                "CreateUserByAdmin",
-                "AppUser",
-                user.Id.ToString(),
-                new
+                before = (object?)null,
+                after = new
                 {
-                    before = (object?)null,
-                    after = new
-                    {
-                        firstName = user.FirstName, lastName = user.LastName, email = user.Email,
-                        isActive = user.IsActive,
-                        roles = (await _userManager.GetRolesAsync(user)).OrderBy(role => role, StringComparer.Ordinal).ToArray()
-                    }
-                },
-                _currentUserService.IpAddress ?? "Unknown", cancellationToken
-            );
+                    firstName = user.FirstName,
+                    lastName = user.LastName,
+                    email = user.Email,
+                    isActive = user.IsActive,
+                    roles = canonicalRoles.OrderBy(role => role, StringComparer.Ordinal).ToArray()
+                }
+            },
+            currentUserService.IpAddress ?? "Unknown",
+            cancellationToken);
 
-            return new ServiceResponse<Guid>(user.Id, "Kullanıcı başarıyla oluşturuldu.");
-        }
+        return new ServiceResponse<Guid>(user.Id, "Kullanıcı başarıyla oluşturuldu.");
     }
 }

@@ -1,9 +1,9 @@
-using AuthServer.Identity.Application.Wrappers;
+using System.Data;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Wrappers;
 using AuthServer.Identity.Persistence.Context;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using System.Data;
 
 namespace AuthServer.Identity.Persistence;
 
@@ -21,7 +21,11 @@ public sealed class ManagementTransactionBehavior<TRequest, TResponse>(AppDbCont
             // The handler writes one target-aware audit event inside this transaction.
             await transaction.CommitAsync(cancellationToken);
         }
-        else await transaction.RollbackAsync(cancellationToken);
+        else
+        {
+            await transaction.RollbackAsync(cancellationToken);
+        }
+
         return response;
     }
 }

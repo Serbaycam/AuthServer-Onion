@@ -1,14 +1,15 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using System.Reflection;
+﻿using System.Reflection;
+using AuthServer.Identity.Application.Behaviors;
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace AuthServer.Identity.Application
+namespace AuthServer.Identity.Application;
+
+public static class ServiceRegistration
 {
-    public static class ServiceRegistration
+    public static void AddApplicationServices(this IServiceCollection services)
     {
-        public static void AddApplicationServices(this IServiceCollection services)
-        {
-            // Bu Assembly'deki (Application projesi) tüm MediatR handler'larını bul ve ekle
-            services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly()));
-        }
+        services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly()));
+        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
     }
 }

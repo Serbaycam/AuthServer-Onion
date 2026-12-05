@@ -1,15 +1,17 @@
-using AuthServer.Identity.Application.Wrappers;
+using System.ComponentModel.DataAnnotations;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Validation;
+using AuthServer.Identity.Application.Wrappers;
 using MediatR;
-using System.Text.Json.Serialization;
 
-namespace AuthServer.Identity.Application.Features.Management.Users.Commands.AdminChangePassword
+namespace AuthServer.Identity.Application.Features.Management.Users.Commands.AdminChangePassword;
+
+public class AdminChangePasswordCommand : IRequest<ServiceResponse<bool>>, IManagementCommand
 {
-    public class AdminChangePasswordCommand : IRequest<ServiceResponse<bool>>, IManagementCommand
-    {
-        public Guid UserId { get; set; }
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        public string NewPassword { get; set; }
-    }
+    [NotEmptyGuid]
+    public Guid UserId { get; set; }
+
+    [Required]
+    [StringLength(256)]
+    public string NewPassword { get; set; } = string.Empty;
 }

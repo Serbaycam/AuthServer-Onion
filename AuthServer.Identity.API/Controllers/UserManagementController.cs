@@ -5,74 +5,81 @@ using AuthServer.Identity.Application.Features.Management.Users.Commands.CreateU
 using AuthServer.Identity.Application.Features.Management.Users.Commands.UpdateUser;
 using AuthServer.Identity.Application.Features.Management.Users.Commands.UpdateUserStatus;
 using AuthServer.Identity.Application.Features.Management.Users.Queries;
+using AuthServer.Identity.Domain.Constants;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
-namespace AuthServer.Identity.API.Controllers
+namespace AuthServer.Identity.API.Controllers;
+
+[Authorize(Roles = RoleNames.SuperAdmin)]
+[Route("api/[controller]")]
+[ApiController]
+public sealed class UserManagementController(IMediator mediator) : ControllerBase
 {
-    [Authorize(Roles = "SuperAdmin")] // Sadece SuperAdmin girebilir
-    [Route("api/[controller]")]
-    [ApiController]
-    public class UserManagementController : ControllerBase
+    [HttpGet("all-users")]
+    public async Task<IActionResult> GetAll()
     {
-        private readonly IMediator _mediator;
+        var response = await mediator.Send(new GetUsersWithRolesQuery(), HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
 
-        public UserManagementController(IMediator mediator) => _mediator = mediator;
+    [HttpGet("users")]
+    public async Task<IActionResult> GetPaged(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? status = null)
+    {
+        var response = await mediator.Send(new GetUsersPagedQuery
+        {
+            Page = page,
+            PageSize = pageSize,
+            Search = search,
+            Status = status
+        }, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
 
-        // Tüm Kullanıcıları Listele
-        [HttpGet("all-users")]
-        public async Task<IActionResult> GetAll()
-        {
-            var response = await _mediator.Send(new GetUsersWithRolesQuery(), HttpContext.RequestAborted);
-            return Ok(response);
-        }
-        [HttpPost("create-user")]
-        public async Task<IActionResult> CreateUser(CreateUserByAdminCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
-        [HttpPut("update-user")]
-        public async Task<IActionResult> UpdateUser(UpdateUserCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
-        // 2. Yönetici Tarafından Şifre Değiştirme
-        [HttpPost("change-password")]
-        public async Task<IActionResult> ChangePassword(AdminChangePasswordCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
-        // Kullanıcıya Rol Ata (Eksik olan kısım buydu)
-        [HttpPost("assign-roles")]
-        public async Task<IActionResult> AssignRoles(AssignRolesCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
+    [HttpPost("create-user")]
+    public async Task<IActionResult> CreateUser(CreateUserByAdminCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
 
-        // Kullanıcıyı Aktif/Pasif Yap
-        [HttpPost("update-status")]
-        public async Task<IActionResult> UpdateStatus(UpdateUserStatusCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
-        [HttpPost("revoke-all")]
-        public async Task<IActionResult> RevokeAll([FromBody] RevokeAllTokensCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            if (response.Succeeded) return Ok(response);
-            return BadRequest(response);
-        }
+    [HttpPut("update-user")]
+    public async Task<IActionResult> UpdateUser(UpdateUserCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(AdminChangePasswordCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    [HttpPost("assign-roles")]
+    public async Task<IActionResult> AssignRoles(AssignRolesCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    [HttpPost("update-status")]
+    public async Task<IActionResult> UpdateStatus(UpdateUserStatusCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    [HttpPost("revoke-all")]
+    public async Task<IActionResult> RevokeAll([FromBody] RevokeAllTokensCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
     }
 }

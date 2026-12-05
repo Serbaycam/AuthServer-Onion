@@ -1,40 +1,50 @@
+using System.Security.Claims;
 using AuthServer.Identity.Application.Features.Management.Sessions.Commands.KillSession;
 using AuthServer.Identity.Application.Features.Management.Sessions.Queries.GetActiveSessions;
+using AuthServer.Identity.Domain.Constants;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
-namespace AuthServer.Identity.API.Controllers
+namespace AuthServer.Identity.API.Controllers;
+
+[Authorize(Roles = RoleNames.SuperAdmin)]
+[Route("api/[controller]")]
+[ApiController]
+public sealed class SessionManagementController(IMediator mediator) : ControllerBase
 {
-    [Authorize(Roles = "SuperAdmin")]
-    [Route("api/[controller]")]
-    [ApiController]
-    public class SessionManagementController : ControllerBase
+    [HttpGet("active-sessions")]
+    public async Task<IActionResult> GetActiveSessions()
     {
-        private readonly IMediator _mediator;
-
-        public SessionManagementController(IMediator mediator)
-        {
-            _mediator = mediator;
-        }
-
-        [HttpGet("active-sessions")]
-        public async Task<IActionResult> GetActiveSessions()
-        {
-            // Mevcut isteği yapan token'ı (Access Token) ayırt edemeyiz ama
-            // eğer RefreshToken'ı header veya cookie ile gönderiyorsan buraya ekleyebilirsin.
-            // Şimdilik boş gönderiyoruz.
-            var query = new GetActiveSessionsQuery { CurrentSessionId = Guid.TryParse(User.FindFirstValue("sid"), out var id) ? id : null };
-            var response = await _mediator.Send(query, HttpContext.RequestAborted);
-            return response.Succeeded ? Ok(response) : BadRequest(response);
-        }
-
-        [HttpPost("kill-session")]
-        public async Task<IActionResult> KillSession(KillSessionCommand command)
-        {
-            var response = await _mediator.Send(command, HttpContext.RequestAborted);
-            return response.Succeeded ? Ok(response) : BadRequest(response);
-        }
+        var query = new GetActiveSessionsQuery { CurrentSessionId = CurrentSessionId() };
+        var response = await mediator.Send(query, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
     }
+
+    [HttpGet("sessions")]
+    public async Task<IActionResult> GetActiveSessionsPaged(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null)
+    {
+        var query = new GetActiveSessionsPagedQuery
+        {
+            CurrentSessionId = CurrentSessionId(),
+            Page = page,
+            PageSize = pageSize,
+            Search = search
+        };
+        var response = await mediator.Send(query, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    [HttpPost("kill-session")]
+    public async Task<IActionResult> KillSession(KillSessionCommand command)
+    {
+        var response = await mediator.Send(command, HttpContext.RequestAborted);
+        return response.Succeeded ? Ok(response) : BadRequest(response);
+    }
+
+    private Guid? CurrentSessionId() =>
+        Guid.TryParse(User.FindFirstValue("sid"), out var id) ? id : null;
 }

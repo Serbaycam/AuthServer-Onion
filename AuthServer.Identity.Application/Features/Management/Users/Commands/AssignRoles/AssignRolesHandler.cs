@@ -1,68 +1,90 @@
-using AuthServer.Identity.Application.Wrappers;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Security;
+using AuthServer.Identity.Application.Wrappers;
+using AuthServer.Identity.Domain.Constants;
 using AuthServer.Identity.Domain.Entities;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
-namespace AuthServer.Identity.Application.Features.Management.Users.Commands.AssignRoles
+namespace AuthServer.Identity.Application.Features.Management.Users.Commands.AssignRoles;
+
+public sealed class AssignRolesHandler(
+    UserManager<AppUser> userManager,
+    RoleManager<AppRole> roleManager,
+    IAuditService auditService,
+    ICurrentUserService currentUserService)
+    : IRequestHandler<AssignRolesCommand, ServiceResponse<bool>>
 {
-    public class AssignRolesHandler : IRequestHandler<AssignRolesCommand, ServiceResponse<bool>>
+    public async Task<ServiceResponse<bool>> Handle(AssignRolesCommand request, CancellationToken cancellationToken)
     {
-        private readonly UserManager<AppUser> _userManager;
-        private readonly RoleManager<AppRole> _roleManager;
-        private readonly IAuditService _auditService;
-        private readonly ICurrentUserService _currentUserService;
+        var user = await userManager.FindByIdAsync(request.UserId.ToString());
+        if (user == null) return new ServiceResponse<bool>("Kullanıcı bulunamadı.");
 
-        public AssignRolesHandler(UserManager<AppUser> userManager, RoleManager<AppRole> roleManager,
-            IAuditService auditService, ICurrentUserService currentUserService)
+        var requestedRoles = request.Roles?
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+        if (requestedRoles.Count == 0)
+            requestedRoles.Add(RoleNames.Basic);
+
+        // Single batched lookup for all requested roles.
+        var normalizedRequested = requestedRoles
+            .Select(r => roleManager.NormalizeKey(r))
+            .ToList();
+        var existingRoles = await roleManager.Roles
+            .AsNoTracking()
+            .Where(r => r.NormalizedName != null && normalizedRequested.Contains(r.NormalizedName))
+            .Select(r => new { r.NormalizedName, r.Name })
+            .ToListAsync(cancellationToken);
+
+        var canonicalRoles = new List<string>(requestedRoles.Count);
+        foreach (var roleName in requestedRoles)
         {
-            _userManager = userManager;
-            _roleManager = roleManager;
-            _auditService = auditService;
-            _currentUserService = currentUserService;
+            var normalized = roleManager.NormalizeKey(roleName);
+            var matched = existingRoles.FirstOrDefault(r => r.NormalizedName == normalized);
+            if (matched?.Name == null)
+                return new ServiceResponse<bool>($"'{roleName}' isimli rol sistemde bulunamadı.");
+            canonicalRoles.Add(matched.Name);
         }
 
-        public async Task<ServiceResponse<bool>> Handle(AssignRolesCommand request, CancellationToken cancellationToken)
+        if (!canonicalRoles.Contains(RoleNames.SuperAdmin, StringComparer.OrdinalIgnoreCase) &&
+            await AdministratorGuard.IsLastActiveAdministratorAsync(userManager, user))
+            return new ServiceResponse<bool>("Son aktif yöneticinin rolü kaldırılamaz.");
+
+        var currentRoles = await userManager.GetRolesAsync(user);
+
+        var rolesToRemove = currentRoles.Except(canonicalRoles, StringComparer.OrdinalIgnoreCase).ToList();
+        var rolesToAdd = canonicalRoles.Except(currentRoles, StringComparer.OrdinalIgnoreCase).ToList();
+
+        if (rolesToRemove.Count > 0)
         {
-            var user = await _userManager.FindByIdAsync(request.UserId.ToString());
-            if (user == null) return new ServiceResponse<bool>("Kullanıcı bulunamadı.");
-            // Eğer liste boşsa veya null ise, otomatik olarak "Basic" rolünü ekle
-            if (request.Roles == null || !request.Roles.Any())
-            {
-                request.Roles = new List<string> { "Basic" };
-            }
-            // 1. Gönderilen rollerin sistemde var olup olmadığını kontrol et
-            foreach (var role in request.Roles)
-            {
-                if (!await _roleManager.RoleExistsAsync(role))
-                {
-                    return new ServiceResponse<bool>($"'{role}' isimli rol sistemde bulunamadı.");
-                }
-            }
-
-            if (!request.Roles.Contains("SuperAdmin", StringComparer.OrdinalIgnoreCase) &&
-                await AuthServer.Identity.Application.Security.AdministratorGuard.IsLastActiveAdministratorAsync(_userManager, user))
-                return new ServiceResponse<bool>("Son aktif yöneticinin rolü kaldırılamaz.");
-
-            // 2. Kullanıcının mevcut rollerini al
-            var currentRoles = await _userManager.GetRolesAsync(user);
-
-            // 3. Mevcut rolleri sil (Temiz sayfa)
-            var removeResult = await _userManager.RemoveFromRolesAsync(user, currentRoles);
-            if (!removeResult.Succeeded) return new ServiceResponse<bool>("Mevcut roller silinirken hata oluştu.");
-
-            // 4. Yeni rolleri ekle
-            var addResult = await _userManager.AddToRolesAsync(user, request.Roles);
-            if (!addResult.Succeeded) return new ServiceResponse<bool>("Yeni roller atanırken hata oluştu.");
-
-            await _auditService.LogAsync(_currentUserService.UserId ?? "System", "AssignRolesCommand", "AppUser",
-                user.Id.ToString(), new
-                {
-                    before = new { roles = currentRoles.OrderBy(role => role, StringComparer.Ordinal).ToArray() },
-                    after = new { roles = (await _userManager.GetRolesAsync(user)).OrderBy(role => role, StringComparer.Ordinal).ToArray() }
-                }, _currentUserService.IpAddress ?? "Unknown", cancellationToken);
-
-            return new ServiceResponse<bool>(true, "Roller başarıyla güncellendi.");
+            var removeResult = await userManager.RemoveFromRolesAsync(user, rolesToRemove);
+            if (!removeResult.Succeeded)
+                return ServiceResponse<bool>.Fail("Mevcut roller silinirken hata oluştu.", removeResult.Errors.Select(e => e.Description).ToList());
         }
+
+        if (rolesToAdd.Count > 0)
+        {
+            var addResult = await userManager.AddToRolesAsync(user, rolesToAdd);
+            if (!addResult.Succeeded)
+                return ServiceResponse<bool>.Fail("Yeni roller atanırken hata oluştu.", addResult.Errors.Select(e => e.Description).ToList());
+        }
+
+        await auditService.LogAsync(
+            currentUserService.UserId ?? "System",
+            "AssignRolesCommand",
+            "AppUser",
+            user.Id.ToString(),
+            new
+            {
+                before = new { roles = currentRoles.OrderBy(role => role, StringComparer.Ordinal).ToArray() },
+                after = new { roles = canonicalRoles.OrderBy(role => role, StringComparer.Ordinal).ToArray() }
+            },
+            currentUserService.IpAddress ?? "Unknown",
+            cancellationToken);
+
+        return new ServiceResponse<bool>(true, "Roller başarıyla güncellendi.");
     }
 }

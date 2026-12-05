@@ -4,50 +4,42 @@ using AuthServer.Identity.Application.Wrappers;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
-namespace AuthServer.Identity.Application.Features.Management.Sessions.Commands.KillSession
+namespace AuthServer.Identity.Application.Features.Management.Sessions.Commands.KillSession;
+
+public sealed class KillSessionHandler(
+    IApplicationDbContext context,
+    IAuditService auditService,
+    ICurrentUserService currentUserService,
+    IUserSessionState sessionState)
+    : IRequestHandler<KillSessionCommand, ServiceResponse<bool>>
 {
-    public class KillSessionHandler : IRequestHandler<KillSessionCommand, ServiceResponse<bool>>
+    public async Task<ServiceResponse<bool>> Handle(KillSessionCommand request, CancellationToken cancellationToken)
     {
-        private readonly IApplicationDbContext _context;
-        private readonly IAuditService _auditService;
-        private readonly ICurrentUserService _currentUserService;
-        private readonly IUserSessionState _sessionState;
+        var ownerId = await context.RefreshTokens.AsNoTracking()
+            .Where(token => token.Id == request.TokenId)
+            .Select(token => (Guid?)token.UserId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (ownerId == null) return new ServiceResponse<bool>("Oturum bulunamadı.");
 
-        public KillSessionHandler(IApplicationDbContext context, IAuditService auditService,
-            ICurrentUserService currentUserService, IUserSessionState sessionState)
-        {
-            _context = context;
-            _auditService = auditService;
-            _currentUserService = currentUserService;
-            _sessionState = sessionState;
-        }
+        await using var session = await sessionState.LockAsync([ownerId.Value], cancellationToken);
+        var token = await context.RefreshTokens.FirstOrDefaultAsync(x => x.Id == request.TokenId, cancellationToken);
+        if (token == null) return new ServiceResponse<bool>("Oturum bulunamadı.");
 
-        public async Task<ServiceResponse<bool>> Handle(KillSessionCommand request, CancellationToken cancellationToken)
-        {
-            var ownerId = await _context.RefreshTokens.AsNoTracking().Where(token => token.Id == request.TokenId)
-                .Select(token => (Guid?)token.UserId).SingleOrDefaultAsync(cancellationToken);
-            if (ownerId == null) return new ServiceResponse<bool>("Oturum bulunamadı.");
-            await using var session = await _sessionState.LockAsync([ownerId.Value], cancellationToken);
-            var token = await _context.RefreshTokens.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == request.TokenId, cancellationToken);
+        var revoked = await RefreshTokenRevocation.RevokeChainAsync(
+            context, token, "Terminated by Administrator (Kill Session)", currentUserService.IpAddress, cancellationToken);
 
-            if (token == null) return new ServiceResponse<bool>("Oturum bulunamadı.");
-            var revoked = await RefreshTokenRevocation.RevokeChainAsync(_context, token,
-                "Terminated by Administrator (Kill Session)", _currentUserService.IpAddress, cancellationToken);
-            await _context.SaveChangesAsync(cancellationToken);
+        await auditService.LogAsync(
+            currentUserService.UserId ?? "System",
+            "KillSession",
+            "RefreshToken",
+            token.Id.ToString(),
+            new { targetUserId = token.UserId, requestedSessionId = token.Id, revokedSessionIds = revoked },
+            currentUserService.IpAddress ?? "Unknown",
+            cancellationToken);
+        await session.CommitAsync(cancellationToken);
 
-            // Audit Log
-            await _auditService.LogAsync(
-                _currentUserService.UserId ?? "System",
-                "KillSession",
-                "RefreshToken",
-                token.Id.ToString(),
-                new { targetUserId = token.UserId, requestedSessionId = token.Id, revokedSessionIds = revoked },
-                _currentUserService.IpAddress ?? "Unknown", cancellationToken
-            );
-            await session.CommitAsync(cancellationToken);
-
-            return new ServiceResponse<bool>(true, revoked.Count == 0
-                ? "Bu oturum zaten sonlandırılmış." : "Oturum başarıyla sonlandırıldı.");
-        }
+        return new ServiceResponse<bool>(true, revoked.Count == 0
+            ? "Bu oturum zaten sonlandırılmış."
+            : "Oturum başarıyla sonlandırıldı.");
     }
 }

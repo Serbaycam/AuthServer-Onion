@@ -1,10 +1,11 @@
+using System.Data;
+using AuthServer.Identity.Domain.Constants;
 using AuthServer.Identity.Domain.Entities;
 using AuthServer.Identity.Domain.Enums;
 using AuthServer.Identity.Persistence.Context;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using System.Data;
 
 namespace AuthServer.Identity.Persistence.Seeds;
 
@@ -38,13 +39,13 @@ public static class ContextSeed
         var existing = await users.FindByEmailAsync(email);
         if (existing != null)
         {
-            if (!await users.IsInRoleAsync(existing, Roles.SuperAdmin.ToString()))
+            if (!await users.IsInRoleAsync(existing, RoleNames.SuperAdmin))
                 throw new InvalidOperationException("Bootstrap email matches an existing account without the SuperAdmin role. No account changes were applied.");
             return;
         }
         var user = new AppUser { UserName = email, Email = email, FirstName = "System", LastName = "Administrator", IsActive = true, EmailConfirmed = true };
         Ensure(await users.CreateAsync(user, password));
-        Ensure(await users.AddToRoleAsync(user, Roles.SuperAdmin.ToString()));
+        Ensure(await users.AddToRoleAsync(user, RoleNames.SuperAdmin));
     }
 
     private static void Ensure(IdentityResult result)

@@ -1,29 +1,12 @@
+using System.Security.Claims;
 using AuthServer.Identity.Application.Interfaces;
 using Microsoft.AspNetCore.Http;
-using System.Security.Claims;
 
-namespace AuthServer.Identity.Infrastructure.Services
+namespace AuthServer.Identity.Infrastructure.Services;
+
+public sealed class CurrentUserService(IHttpContextAccessor httpContextAccessor) : ICurrentUserService
 {
-    public class CurrentUserService : ICurrentUserService
-    {
-        private readonly IHttpContextAccessor _httpContextAccessor;
+    public string? UserId => httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier);
 
-        public CurrentUserService(IHttpContextAccessor httpContextAccessor)
-        {
-            _httpContextAccessor = httpContextAccessor;
-        }
-
-        public string? UserId => _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        public string? IpAddress
-        {
-            get
-            {
-                var request = _httpContextAccessor.HttpContext?.Request;
-                if (request == null) return "Unknown";
-
-                return request.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
-            }
-        }
-    }
+    public string? IpAddress => httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
 }

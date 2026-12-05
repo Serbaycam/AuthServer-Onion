@@ -1,79 +1,79 @@
 using AuthServer.Identity.Application.Dtos;
 using AuthServer.Identity.Application.Interfaces;
 using AuthServer.Identity.Application.Wrappers;
-using AuthServer.Identity.Domain.Entities;
 using MediatR;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
-namespace AuthServer.Identity.Application.Features.Management.Dashboard.Queries
+namespace AuthServer.Identity.Application.Features.Management.Dashboard.Queries;
+
+public sealed class GetDashboardStatsHandler(IApplicationDbContext context)
+    : IRequestHandler<GetDashboardStatsQuery, ServiceResponse<DashboardStatsDto>>
 {
-
-    public class GetDashboardStatsHandler : IRequestHandler<GetDashboardStatsQuery, ServiceResponse<DashboardStatsDto>>
+    public async Task<ServiceResponse<DashboardStatsDto>> Handle(GetDashboardStatsQuery request, CancellationToken cancellationToken)
     {
-        private readonly UserManager<AppUser> _userManager;
-        private readonly RoleManager<AppRole> _roleManager;
-        private readonly IApplicationDbContext _context;
+        var now = DateTime.UtcNow;
 
-        public GetDashboardStatsHandler(UserManager<AppUser> userManager, RoleManager<AppRole> roleManager, IApplicationDbContext context)
-        {
-            _userManager = userManager;
-            _roleManager = roleManager;
-            _context = context;
-        }
-
-        public async Task<ServiceResponse<DashboardStatsDto>> Handle(GetDashboardStatsQuery request, CancellationToken cancellationToken)
-        {
-            // 1. Genel İstatistikler
-            var totalUsers = await _userManager.Users.CountAsync(cancellationToken);
-            var activeUsers = await _userManager.Users.CountAsync(u => u.IsActive, cancellationToken);
-
-            var activeSessions = await _context.RefreshTokens
-                .CountAsync(x => x.RevokedDate == null && x.Expires > DateTime.UtcNow &&
-                    x.AbsoluteExpiresAt > DateTime.UtcNow && x.SecurityStamp == x.User.SecurityStamp, cancellationToken);
-
-            // 2. Son Aktiviteleri Çek (Henüz Email yok, sadece UserId var)
-            var lastLogs = await _context.AuditLogs
-                .OrderByDescending(x => x.CreatedDate)
-                .Take(10) // Son 10 hareketi görelim
-                .ToListAsync(cancellationToken);
-
-            // 3. İyileştirme: Loglardaki UserID'leri toplayıp E-Postalarını bulalım
-            // Bu yöntem N+1 problemini engeller. Tek sorguda tüm gerekli mailleri çekeriz.
-            var userIdsInLogs = lastLogs
-                .Select(x => x.UserId)
-                .Distinct()
-                .ToList();
-
-            // Veritabanındaki string ID ile Guid ID dönüşümüne dikkat edelim
-            // (AuditLog.UserId string tutuluyor, AppUser.Id Guid olabilir)
-            var userEmails = await _userManager.Users
-                .Where(u => userIdsInLogs.Contains(u.Id.ToString()))
-                .ToDictionaryAsync(u => u.Id.ToString(), u => u.Email, cancellationToken);
-
-            // 4. Logları DTO'ya dönüştürürken E-Posta eşleşmesi yap
-            var logDtos = lastLogs.Select(x => new AuditLogDto
+        var userCounts = await context.Users
+            .AsNoTracking()
+            .GroupBy(_ => 1)
+            .Select(g => new
             {
-                Action = x.Action,
-                Date = x.CreatedDate,
-                IpAddress = x.IpAddress,
-                // Sözlükte varsa maili yaz, yoksa (örn: silinmiş kullanıcı) ID'yi yaz
-                UserEmail = userEmails.ContainsKey(x.UserId) ? userEmails[x.UserId] : x.UserId
-            }).ToList();
+                Total = g.Count(),
+                Active = g.Count(u => u.IsActive)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-            var totalRoles = await _roleManager.Roles.CountAsync(cancellationToken);
+        var totalUsers = userCounts?.Total ?? 0;
+        var activeUsers = userCounts?.Active ?? 0;
 
-            var stats = new DashboardStatsDto
-            {
-                TotalUsers = totalUsers,
-                ActiveUsers = activeUsers,
-                PassiveUsers = totalUsers - activeUsers,
-                TotalRoles = totalRoles,
-                TotalActiveSessions = activeSessions,
-                LatestActivities = logDtos
-            };
+        var totalRoles = await context.Roles.AsNoTracking().CountAsync(cancellationToken);
 
-            return new ServiceResponse<DashboardStatsDto>(stats);
-        }
+        var activeSessions = await context.RefreshTokens
+            .AsNoTracking()
+            .CountAsync(x => x.RevokedDate == null && x.Expires > now &&
+                x.AbsoluteExpiresAt > now && x.SecurityStamp == x.User.SecurityStamp, cancellationToken);
+
+        var lastLogs = await context.AuditLogs
+            .AsNoTracking()
+            .OrderByDescending(x => x.CreatedDate)
+            .ThenByDescending(x => x.Id)
+            .Take(10)
+            .Select(x => new { x.UserId, x.Action, x.CreatedDate, x.IpAddress })
+            .ToListAsync(cancellationToken);
+
+        var userGuids = lastLogs
+            .Select(x => Guid.TryParse(x.UserId, out var id) ? id : (Guid?)null)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+
+        var userEmails = userGuids.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : await context.Users
+                .AsNoTracking()
+                .Where(u => userGuids.Contains(u.Id))
+                .Select(u => new { u.Id, Email = u.Email ?? string.Empty })
+                .ToDictionaryAsync(u => u.Id.ToString(), u => u.Email, StringComparer.OrdinalIgnoreCase, cancellationToken);
+
+        var logDtos = lastLogs.Select(x => new AuditLogDto
+        {
+            Action = x.Action,
+            Date = x.CreatedDate,
+            IpAddress = x.IpAddress,
+            UserEmail = userEmails.TryGetValue(x.UserId, out var email) && !string.IsNullOrEmpty(email) ? email : x.UserId
+        }).ToList();
+
+        var stats = new DashboardStatsDto
+        {
+            TotalUsers = totalUsers,
+            ActiveUsers = activeUsers,
+            PassiveUsers = totalUsers - activeUsers,
+            TotalRoles = totalRoles,
+            TotalActiveSessions = activeSessions,
+            LatestActivities = logDtos
+        };
+
+        return new ServiceResponse<DashboardStatsDto>(stats);
     }
 }

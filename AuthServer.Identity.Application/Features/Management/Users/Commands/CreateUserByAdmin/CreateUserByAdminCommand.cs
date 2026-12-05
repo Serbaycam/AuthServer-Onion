@@ -1,25 +1,28 @@
-using AuthServer.Identity.Application.Wrappers;
+using System.ComponentModel.DataAnnotations;
 using AuthServer.Identity.Application.Interfaces;
+using AuthServer.Identity.Application.Wrappers;
 using MediatR;
-using System.Text.Json.Serialization;
 
-namespace AuthServer.Identity.Application.Features.Management.Users.Commands.CreateUserByAdmin
+namespace AuthServer.Identity.Application.Features.Management.Users.Commands.CreateUserByAdmin;
+
+public class CreateUserByAdminCommand : IRequest<ServiceResponse<Guid>>, IManagementCommand
 {
-    public class CreateUserByAdminCommand : IRequest<ServiceResponse<Guid>>, IManagementCommand
-    {
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        public string FirstName { get; set; }
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        public string LastName { get; set; }
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        [System.ComponentModel.DataAnnotations.EmailAddress]
-        public string Email { get; set; }
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(256)]
-        public string Password { get; set; }
-        public List<string> Roles { get; set; } // Örn: ["LabManager"]
-    }
+    [Required]
+    [StringLength(256)]
+    public string FirstName { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(256)]
+    public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(256)]
+    [EmailAddress]
+    public string Email { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(256)]
+    public string Password { get; set; } = string.Empty;
+
+    public List<string> Roles { get; set; } = [];
 }
