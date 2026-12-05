@@ -61,12 +61,13 @@ test('bootstrap network error is recoverable and never masquerades as signed out
   assert.equal(store.getSession().user.id, user.id);
 });
 
-test('temporary server failure does not clear an established session', async () => {
+test('temporary server failure does not clear an established session or leak background error', async () => {
   ready();
   globalThis.fetch = async () => json({ message: 'Unavailable' }, 503);
   await assert.rejects(api.restoreSession());
   assert.equal(store.getSession().user.id, user.id);
   assert.equal(store.getSession().status, 'ready');
+  assert.equal(store.getSession().error, null);
 });
 
 test('cookie mutation sends CSRF and retries only an explicit pre-action rejection once', async () => {
@@ -91,10 +92,17 @@ test('a server-side mutation failure is shown and is not automatically repeated'
   assert.equal(store.getSession().user.id, user.id);
 });
 
-test('validation problem details and legacy HTTP 200 failures are surfaced', async () => {
+test('validation problem details preserve fieldErrors and legacy HTTP 200 failures are surfaced', async () => {
   ready();
   globalThis.fetch = async () => json({ errors: { Email: ['Geçerli e-posta girin.'] } }, 400);
-  await assert.rejects(api.request('/user', { method: 'POST', body: '{}' }), /Geçerli e-posta/);
+  await assert.rejects(
+    api.request('/user', { method: 'POST', body: '{}' }),
+    error => {
+      assert.match(error.message, /Geçerli e-posta/);
+      assert.equal(api.fieldError(api.fieldErrorsOf(error), 'email'), 'Geçerli e-posta girin.');
+      return true;
+    }
+  );
   globalThis.fetch = async () => json({ succeeded: false, message: 'Son yönetici kapatılamaz.' });
   await assert.rejects(api.request('/user', { method: 'POST', body: '{}' }), /Son yönetici/);
 });
@@ -125,4 +133,50 @@ test('identity change during CSRF renewal never replays a mutation as the other 
   };
   await assert.rejects(api.request('/users', { method: 'POST', body: '{}' }), /Oturum değişti/);
   assert.equal(mutations, 1);
+});
+
+test('stale 401 from an older identity cannot clear a newer session restored in the meantime', async () => {
+  ready();
+  let finishStale;
+  globalThis.fetch = url => {
+    if (url === '/api/slow') return new Promise(resolve => { finishStale = resolve; });
+    return Promise.resolve(envelope({ ...session, user: { ...user, id: 'admin-2' } }));
+  };
+  const slowRequest = api.request('/slow');
+  await api.restoreSession();
+  assert.equal(store.getSession().user.id, 'admin-2');
+  finishStale(json({}, 401));
+  await assert.rejects(slowRequest, /Oturumunuz sona erdi/);
+  assert.equal(store.getSession().user.id, 'admin-2');
+});
+
+test('409 conflict and 204 no-content responses are handled cleanly', async () => {
+  ready();
+  globalThis.fetch = async () => new Response('', { status: 409 });
+  await assert.rejects(api.request('/role', { method: 'POST', body: '{}' }), /başka bir işlem tarafından değiştirildi/);
+
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  assert.equal(await api.request('/noop'), undefined);
+});
+
+test('loginSession sends credentials with CSRF and establishes authenticated session', async () => {
+  store.setSession({ user: null, csrfToken: '', expiresAt: null, status: 'ready', error: null });
+  globalThis.fetch = async (url, options) => {
+    if (url === '/api/admin-session') return envelope({ user: null, csrfToken: 'login-csrf', expiresAt: null });
+    assert.equal(url, '/api/admin-session/login');
+    assert.equal(options.headers.get('X-CSRF-Token'), 'login-csrf');
+    assert.deepEqual(JSON.parse(options.body), { email: 'admin@example.test', password: 'secret-password' });
+    return envelope(session);
+  };
+  await api.loginSession('admin@example.test', 'secret-password');
+  assert.equal(store.getSession().user.id, user.id);
+});
+
+test('authStore ignores identical state updates without notifying listeners', () => {
+  ready();
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => { notifications++; });
+  store.setSession({ ...session, user: { ...user, roles: [...user.roles] }, status: 'ready', error: null });
+  unsubscribe();
+  assert.equal(notifications, 0);
 });

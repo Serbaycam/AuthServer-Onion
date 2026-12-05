@@ -2,7 +2,7 @@
 
 Panel, sayfa yenilendiğinde `/api/admin-session` ile sunucu oturumunu geri yükler. Kontrol tamamlanmadan login sayfasına yönlendirme yapmaz. Kimlik cookie’si HttpOnly’dir; access/refresh token tarayıcı JavaScript’ine veya localStorage’a verilmez. Varsayılan oturum süresi 12 saattir.
 
-Kurulum için [ana README](../README.md), bulgular, oturum sözleşmesi, HTTPS ve anahtar kalıcılığı için [panel belgesi](../docs/ADMIN_PANEL.md).
+Kurulum için [ana README](../README.md), tam mimari/API/panel rehberi için [proje rehberi](../docs/PROJECT_GUIDE.md) ve geçmiş oturum tasarımı için [panel belgesi](../docs/ADMIN_PANEL.md).
 
 ```bash
 npm ci

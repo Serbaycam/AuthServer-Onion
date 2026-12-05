@@ -6,6 +6,7 @@ import Dashboard from './pages/Dashboard';
 import Users from './pages/Users';
 import Roles from './pages/Roles';
 import Sessions from './pages/Sessions';
+import AuditLogs from './pages/AuditLogs';
 
 function App() {
   return (
@@ -13,14 +14,14 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
-          
+
           <Route element={<Layout />}>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/users" element={<Users />} />
-            
             <Route path="/roles" element={<Roles />} />
             <Route path="/sessions" element={<Sessions />} />
+            <Route path="/audit" element={<AuditLogs />} />
             <Route path="*" element={<div className="empty-state"><h1>Sayfa bulunamadı</h1><p>Soldaki menüden devam edebilirsiniz.</p></div>} />
           </Route>
         </Routes>
