@@ -1,6 +1,6 @@
 # AuthServer-Onion: ayrıntılı proje rehberi
 
-Bu rehber projeyi devralacak geliştiriciye ve kurup işletecek ekibe yöneliktir. **26 Kasım 2026**, `9f08e66b26308bfcc6707dec99bacfd7ef223374` kaynak sürümü esas alınmış ve yerel çalışma ağacındaki A ve B refactoring dilimlerine göre güncellenmiştir. Sonradan önerilen özellikler mevcut davranış olarak sunulmaz. Bulgular ve doğrulama kanıtları [teknik analizde](PROJECT_ANALYSIS.md) kayıtlıdır.
+Bu rehber projeyi devralacak geliştiriciye ve kurup işletecek ekibe yöneliktir. **6 Aralık 2026** itibarıyla `cf7113c` sonrası tamamlanan **C1–C4**, **F1** (readiness/liveness + konteyner sertleştirme) ve **D4/D8** (denetim günlüğü ekranı, sunucu sayfalaması, erişilebilirlik ve strict TypeScript) refactoring dilimlerine göre güncellenmiştir. Sonradan önerilen özellikler mevcut davranış olarak sunulmaz. Bulgular ve doğrulama kanıtları [teknik analizde](PROJECT_ANALYSIS.md) kayıtlıdır.
 
 ## İçindekiler
 
@@ -52,45 +52,51 @@ API tüketicisi e-posta/parolayla JWT alabilir, refresh yapabilir ve ilgili giri
 
 ```text
 AuthServer.sln
+├── Directory.Build.props        Çözüm geneli TreatWarningsAsErrors ve Deterministic build kapısı
 ├── AuthServer.Identity.Domain/
 │   ├── Entities/                 AppUser, AppRole, RefreshToken, AuditLog
-│   ├── Constants/Permissions.cs  İzin kataloğu
+│   ├── Constants/               Permissions.cs (Permissions.All/AllSet), RoleNames.cs
 │   └── Enums/Roles.cs            Seed edilecek roller
 ├── AuthServer.Identity.Application/
+│   ├── Behaviors/               ValidationBehavior (MediatR DataAnnotations doğrulaması)
+│   ├── Validation/              NotEmptyGuidAttribute
 │   ├── Features/Auth/Commands/   Login, RefreshToken, Revoke, RevokeAll
-│   ├── Features/Management/      Users, Roles, Sessions, Dashboard
-│   ├── Dtos/                    Veri sözleşmeleri
-│   ├── Interfaces/              DbContext, token, audit, current-user
+│   ├── Features/Management/      Users, Roles, Sessions, Dashboard, Audit
+│   ├── Dtos/                    Veri sözleşmeleri (AuditLogEntryDto dahil)
+│   ├── Interfaces/              DbContext, token, audit, current-user, transient fault detector
 │   ├── Security/                Hash, zincir iptali, son yönetici koruması
-│   └── Wrappers/ServiceResponse.cs
+│   └── Wrappers/                ServiceResponse, PagedResponse, PaginationDefaults
 ├── AuthServer.Identity.Persistence/
 │   ├── Context/AppDbContext.cs
-│   ├── Configurations/RefreshTokenConfiguration.cs
-│   ├── Migrations/              Üç migration ve snapshot
+│   ├── Configurations/          RefreshToken, AuditLog ve AppUser EF konfigürasyonları/indeksleri
+│   ├── Migrations/              Dört migration ve snapshot
 │   ├── Seeds/ContextSeed.cs
 │   ├── ManagementTransactionBehavior.cs
+│   ├── PostgresTransientFaultDetector.cs
 │   └── UserSessionState.cs       Sıralı kullanıcı kilitleri ve session epoch iptali
 ├── AuthServer.Identity.Infrastructure/
-│   ├── Services/                JWT, permission, audit, current-user
+│   ├── Services/                JWT, permission (tek SQL join), audit, current-user
 │   └── Settings/JwtSettings.cs
 ├── AuthServer.Identity.API/
-│   ├── Program.cs               Composition root ve middleware
-│   ├── Controllers/             Altı controller
+│   ├── Program.cs               Composition root, health checks, rate limit OnRejected ve middleware
+│   ├── Health/                  DatabaseReadinessHealthCheck (/health/live, /health/ready)
+│   ├── Controllers/             Yedi controller (AuditController dahil)
 │   ├── Middlewares/             Hata ve JWT oturum doğrulaması
 │   ├── Security/                Cookie events ve antiforgery filter
 │   └── appsettings*.json
-├── AuthServer.Identity.Tests/   PostgreSQL HTTP entegrasyon testleri
+├── AuthServer.Identity.Tests/   PostgreSQL HTTP entegrasyon testleri (78 vaka)
 ├── AuthServer-AdminPanel/
-│   ├── src/api.ts               Fetch, CSRF, bootstrap ve yarış yönetimi
-│   ├── src/authStore.ts         Bellekte kullanıcı/CSRF durumu
-│   ├── src/context/             React auth ve sekme bildirimi
-│   ├── src/pages/               Login, Dashboard, Users, Roles, Sessions
-│   ├── src/hooks/useResource.ts İptal edilebilir sorgu/polling
-│   ├── src/components/          Layout, modal, feedback, sayfalama
-│   ├── tests/                   Node/jsdom ve manuel preview fixture
+│   ├── src/api.ts               Fetch, CSRF, fieldErrors, bootstrap ve yarış yönetimi
+│   ├── src/authStore.ts         Bellekte shallow-equal kullanıcı/CSRF/expiry durumu
+│   ├── src/context/             React auth, memoization ve sekme bildirimi
+│   ├── src/pages/               Login, Dashboard, Users, Roles, Sessions, AuditLogs
+│   ├── src/hooks/useResource.ts Görünürlük duyarlı polling, refreshing ve keepPreviousData
+│   ├── src/components/          Layout, Sidebar, Modal, Feedback, Pagination
+│   ├── tests/                   Node/jsdom (25 test) ve manuel preview fixture
 │   ├── vite.config.ts
-│   └── nginx.conf
+│   └── nginx.conf               Sertleştirilmiş CSP, gzip, cache politikası ve /health
 ├── .github/workflows/verify.yml
+├── .dockerignore                Kök build context dışlamaları
 ├── .env.example
 ├── docker-compose.yml
 ├── guncelle.sh
@@ -111,20 +117,17 @@ flowchart TD
     API[API] --> APP[Application]
     API --> INFRA[Infrastructure]
     API --> PERSIST[Persistence]
-    API --> DOMAIN[Domain]
     INFRA --> APP
-    INFRA --> DOMAIN
     PERSIST --> APP
-    PERSIST --> DOMAIN
-    APP --> DOMAIN
+    APP --> DOMAIN[Domain]
     DOMAIN --> IDENTITY[Identity Stores paketi]
     PANEL[React panel] -->|HTTP /api| API
     PERSIST --> DB[(PostgreSQL)]
 ```
 
-Application iş kurallarını MediatR handler'larında toplar. Persistence `IApplicationDbContext` arayüzünü aynı scoped `AppDbContext` instance'ına bağlar. Identity store ve audit bu context'i paylaşabilir. Infrastructure arayüzlerin uygulamalarını sağlar; API composition root'tur.
+Application iş kurallarını MediatR handler'larında ve `ValidationBehavior` pipeline'ında toplar. Persistence `IApplicationDbContext` arayüzünü aynı scoped `AppDbContext` instance'ına bağlar ve PostgreSQL concurrency/serialization hatalarını `ITransientFaultDetector` arkasında soyutlar. Identity store ve audit bu context'i paylaşabilir. Infrastructure arayüzlerin uygulamalarını sağlar; API composition root'tur ve `Directory.Build.props` ile tüm çözüm `TreatWarningsAsErrors=true` kapısıyla sıfır uyarıyla derlenir.
 
-Domain `IdentityUser<Guid>`/`IdentityRole<Guid>` türetir; Application EF Core ve `UserManager`/`RoleManager` kullanır. Yapı katmanlıdır, ancak iç katmanlar framework'ten bağımsız değildir. Proje dosyasındaki `Repositories`/`Adapters` klasör tanımı, çalışan ayrı bir repository/adapter altyapısı olduğu anlamına gelmez.
+Domain `IdentityUser<Guid>`/`IdentityRole<Guid>` türetir; Application EF Core ve `UserManager`/`RoleManager` kullanır. Yapı katmanlıdır, ancak iç katmanlar framework'ten bütünüyle bağımsız değildir. Kullanılmayan `JwtBearer` paketi Application katmanından çıkarılıp yalnızca API katmanına alınmıştır; `AdminSessionController` somut `AppDbContext` yerine `IApplicationDbContext` ve `ITokenService` kullanır.
 
 ### 3.2 İstek sırası
 
@@ -169,8 +172,10 @@ Compose yalnız paneli loopback'e yayınlar. API/veritabanı Docker ağı içind
 | PostgreSQL | Docker `postgres:16` |
 | Node | Docker `node:22-alpine`, CI `22` |
 | React / ReactDOM | Lockfile `19.3.0` |
-| React Router | Lockfile `7.18.3` |
-| TypeScript | Lockfile `6.0.3` |
+| React Router | Lockfile `7.18.5` (güvenlik güncellemesi) |
+| Lucide Icons | `lucide-react` (`^1.8.0`) |
+| TypeScript | Lockfile `6.0.3` (açık `"strict": true`) |
+| ESLint | `9.39.x` + `typescript-eslint` `8.74+` |
 | Vite / plugin-react | Güncel lockfile `8.3.8` / `6.1.1` |
 | jsdom | Lockfile `30.0.1` |
 | Web sunucusu | `nginx:alpine` |
@@ -262,7 +267,7 @@ Ardından `docker compose up -d --force-recreate authserver-api` çalıştırın
 - `auth_keys` cookie/antiforgery Data Protection anahtarlarını korur.
 - Normal güncellemede `docker compose down -v` kullanmayın; veri/anahtar volume'larını silebilir.
 - Mevcut volume'da `.env` parolasını değiştirmek PostgreSQL rolünün gerçek parolasını değiştirmez.
-- Yalnız PostgreSQL healthcheck'i tanımlıdır; panel/API için readiness kontrolü yoktur. Panelin açılması API'nin hazır olduğunun kanıtı değildir.
+- PostgreSQL (`pg_isready`), API (`/health/ready` üzerinden gerçek DB bağlantı kontrolü) ve Panel (`/health`) için Compose healthcheck'leri tanımlıdır; panel konteyneri API `service_healthy` olmadan başlamaz.
 
 <a id="local-development"></a>
 ## 7. Yerel geliştirme
@@ -334,6 +339,7 @@ Aktif liste ve dashboard sayımı `RevokedDate == null`, normal/mutlak bitişin 
 | `20260420180544_InitialPostgres` | Identity, RefreshTokens, AuditLogs başlangıç şeması |
 | `20260910090000_HardenRefreshTokens` | Eski sırları `legacy-<Id>` yapar; replacement'ı temizler; eski oturumları iptal eder; Token unique index'i ekler |
 | `20261126112131_SessionSecurityPolicy` | Stamp/aile/mutlak bitiş alanları; eski sırları `session-upgrade-<Id>` yapıp bütün eski JWT/cookie oturumlarını kapatma |
+| `20261205212108_PerformanceIndexesAndColumnConstraints` | `RefreshTokens`, `AuditLogs` ve `AspNetUsers` üzerinde kolon uzunluk sınırları ile sorgu performans indeksleri (`IX_AuditLogs_CreatedDate DESC`, `IX_AuditLogs_Action`, `IX_AuditLogs_UserId`, `IX_AuditLogs_EntityName_EntityId`, `IX_RefreshTokens_UserId_RevokedDate`, partial `IX_RefreshTokens_Active_CreatedDate`, `IX_RefreshTokens_FamilyId`, `IX_AspNetUsers_IsActive`) |
 
 SessionSecurityPolicy mevcut satırlardan güvenilir başlangıç/stamp üretemeyeceği için eski bütün girişleri kapatır; kullanıcı/rol/audit verisini korur. Eski refresh yeni bir login'e replay uygulayamasın diye hash'leri siler. Down da oturumları kapatır ve sırları geri getirmez. Kontrollü dağıtımdan sonra bir kez yeniden giriş gerekir. Ayrıntılı karar: [oturum güvenliği tasarımı](SESSION_SECURITY_DESIGN.md).
 
@@ -471,33 +477,38 @@ Parola en az 12 karakterdir; sayı/özel/büyük/küçük harf zorunluluğu aç�
 <a id="api"></a>
 ## 12. HTTP API başvurusu
 
-Toplam **23 endpoint** vardır. Aşağıda attribute'lardaki adlandırma kullanılır. `SA` güncel SuperAdmin demektir; cookie ile yapılan bütün değiştirme isteklerinde CSRF gerekir.
+Toplam **28 HTTP endpoint** vardır (23 çekirdek + 3 sunucu sayfalamalı/filtreli yönetim ucu + 2 anonim health probe). Aşağıda attribute'lardaki adlandırma kullanılır. `SA` güncel SuperAdmin demektir; cookie ile yapılan bütün değiştirme isteklerinde CSRF gerekir.
 
 | Metot | Yol | Erişim | Body / sonuç |
 |---|---|---|---|
+| GET | `/health/live` | Anonim | Process liveness (`{ status: "Healthy" }`) |
+| GET | `/health/ready` | Anonim | DB bağlantı doğrulaması (`200` / `503`, iç hata sızdırmaz) |
 | POST | `/api/Auth/login` | Anonim, limit | `{email,password}` → token çifti |
-| POST | `/api/Auth/refresh-token` | Anonim, limit | `{refreshToken,accessToken?}` → yeni çift; accessToken okunmaz |
+| POST | `/api/Auth/refresh-token` | Anonim, limit | `{refreshToken}` → yeni çift; replay durumunda `RefreshTokenReplayDetected` audit kaydı |
 | POST | `/api/Auth/revoke-token` | Anonim, limit | `{token}` → refresh zinciri iptali |
 | GET | `/api/admin-session` | Anonim | user/expiresAt/csrfToken |
 | POST | `/api/admin-session/login` | Anonim + CSRF, limit | `{email,password}` → SA cookie oturumu |
 | POST | `/api/admin-session/logout` | Anonim + CSRF | Cookie/DB session iptali |
-| GET | `/api/UserManagement/all-users` | SA | Bütün kullanıcılar/roller |
+| GET | `/api/UserManagement/all-users` | SA | Geriye uyumlu tam kullanıcı/rol listesi (tek batched SQL join; N+1 yok) |
+| GET | `/api/UserManagement/users` | SA | Sunucu sayfalamalı/filtreli kullanıcılar (`page`, `pageSize≤100`, `search`, `status=active\|passive`) |
 | POST | `/api/UserManagement/create-user` | SA | `{firstName,lastName,email,password,roles}` |
-| PUT | `/api/UserManagement/update-user` | SA | `{userId,firstName,lastName,email}` |
-| POST | `/api/UserManagement/change-password` | SA | `{userId,newPassword}` |
-| POST | `/api/UserManagement/assign-roles` | SA | `{userId,roles}` tam üyelik listesi |
-| POST | `/api/UserManagement/update-status` | SA | `{userId,isActive}` |
-| POST | `/api/UserManagement/revoke-all` | SA | `{userId}` |
-| GET | `/api/RoleManagement/roles` | SA | id/name listesi |
+| PUT | `/api/UserManagement/update-user` | SA | `{userId,firstName,lastName,email}` (`userId != Guid.Empty`) |
+| POST | `/api/UserManagement/change-password` | SA | `{userId,newPassword}` (`userId != Guid.Empty`) |
+| POST | `/api/UserManagement/assign-roles` | SA | `{userId,roles}` tam üyelik listesi (trim/dedup + diff tabanlı) |
+| POST | `/api/UserManagement/update-status` | SA | `{userId,isActive}` (`userId != Guid.Empty`) |
+| POST | `/api/UserManagement/revoke-all` | SA | `{userId}` (`userId != Guid.Empty`) |
+| GET | `/api/RoleManagement/roles` | SA | Deterministik sıralı id/name listesi |
 | POST | `/api/RoleManagement/role` | SA | `{roleName}` |
 | PUT | `/api/RoleManagement/role` | SA | `{roleId,newRoleName}` |
-| DELETE | `/api/RoleManagement/role/{id}` | SA | Rol silme |
-| GET | `/api/RoleManagement/permissions` | SA | Statik string kataloğu |
-| POST | `/api/RoleManagement/permissions` | SA | `{roleId,permissions}` |
+| DELETE | `/api/RoleManagement/role/{id}` | SA | Rol silme (kullanıcıya atanmış roller silinemez) |
+| GET | `/api/RoleManagement/permissions` | SA | Merkezi `Permissions.All` kataloğu |
+| POST | `/api/RoleManagement/permissions` | SA | `{roleId,permissions}` (diff tabanlı claim güncellemesi) |
 | GET | `/api/RoleManagement/role-permissions/{id}` | SA | `[{permissionName}]` |
-| GET | `/api/SessionManagement/active-sessions` | SA | Aktif kayıt DTO'ları |
-| POST | `/api/SessionManagement/kill-session` | SA | `{tokenId}` |
+| GET | `/api/SessionManagement/active-sessions` | SA | Geriye uyumlu tam aktif oturum listesi |
+| GET | `/api/SessionManagement/sessions` | SA | Sunucu sayfalamalı/aramalı aktif oturumlar (`page`, `pageSize≤100`, `search`) |
+| POST | `/api/SessionManagement/kill-session` | SA | `{tokenId}` (`tokenId != Guid.Empty`) |
 | GET | `/api/Dashboard/stats` | SA | Sayımlar + son 10 audit |
+| GET | `/api/Audit/logs` | SA | Sunucu sayfalamalı/filtreli denetim günlüğü (`page`, `pageSize≤100`, `search`, `action`) |
 
 Auth limit havuzu, doğrudan peer IP'si başına dakikada toplam 30 istek, fixed window ve sıfır kuyruktur. Üç JWT ucu ve cookie login aynı policy'yi kullanır; tüm yönetim uçlarına genel limit uygulanmaz.
 
@@ -546,8 +557,9 @@ Bunlar şema örnekleridir; çalışır sır içermez. Tarihler UTC'dir; panel k
 - Oluşturma/güncelleme ad-soyad required/≤256, e-posta required/email/≤256.
 - Yeni parola required/≤256; en az 12 kuralı Identity'dedir.
 - Rol adı ve rol id metinleri required/≤256.
-- UserId/TokenId Guid'dir; Guid.Empty için her komutta ayrı doğrulama bulunmaz.
-- Rol/permission koleksiyonlarının iş kuralları handler'dadır. API model doğrulaması, handler iş doğrulaması ve panel form doğrulaması farklı katmanlardır.
+- UserId/TokenId Guid'dir ve `[NotEmptyGuid]` ile `Guid.Empty` hem MVC hem MediatR `ValidationBehavior` üzerinden reddedilir.
+- `429 TooManyRequests` yanıtı `Retry-After` başlığı ve standart JSON `ServiceResponse<string>` gövdesi döndürür.
+- Rol/permission koleksiyonlarının iş kuralları handler'dadır (`AssignRoles` tekrar/boşluk temizler; `DeleteRole` kullanıcıya atanmış rolü reddeder).
 
 `TokenDto` sırları yalnız login/refresh yanıtında taşır. `ActiveSessionDto` ham token/hash dönmez: tokenId, userEmail, fullName, ipAddress, createdDate, expirationDate, isCurrentSession. `DashboardStatsDto`: totalUsers, activeUsers, passiveUsers, totalRoles, totalActiveSessions, latestActivities.
 
@@ -595,19 +607,20 @@ Token çiftini terminal çıktısına dökmeyin. Bu örnekte `$pair` tam çift o
 
 | Route | Ekran |
 |---|---|
-| `/login` | Yönetici girişi |
+| `/login` | Yönetici girişi (alan bazlı hata desteği ve güvenli dönüş allowlist'i) |
 | `/` | Dashboard'a yönlendirme |
-| `/dashboard` | Sayımlar ve son audit |
-| `/users` | Kullanıcı ekleme/bilgi/parola/rol/durum/force logout |
-| `/roles` | Rol CRUD ve permission atama |
-| `/sessions` | Aktif oturumlar ve tek iptal |
+| `/dashboard` | 5 sayaç (pasif kullanıcılar dahil) ve son 10 audit özeti |
+| `/users` | Sunucu sayfalamalı/filtreli kullanıcı yönetimi |
+| `/roles` | Rol CRUD, permission atama ve kaydedilmemiş değişiklik koruması |
+| `/sessions` | Sunucu sayfalamalı/aramalı aktif oturumlar ve tek iptal |
+| `/audit` | Sunucu sayfalamalı/filtreli denetim günlüğü ve JSON detay inceleme |
 | Diğer | Korumalı layout içinde bulunamadı |
 
-Layout bootstrap bitmeden redirect yapmaz. İlk ağ hatasında retry sunar; mevcut kimlikte geçici restore hatası kimliği hemen silmez. Login dönüş hedefi tanınan yerel route'larla sınırlıdır. Kullanıcı id değişince Outlet yeniden oluşturularak eski hesap ekran durumu bırakılır. İstemci route koruması UX sağlar; güvenlik sınırı API'dir.
+Layout bootstrap bitmeden redirect yapmaz. İlk ağ hatasında retry sunar (tıklanınca loading durumuna geçer); mevcut kimlikte geçici restore hatası kimliği silmez ve login hata durumunu kirletmez. Login dönüş hedefi tanınan yerel route'larla (`/dashboard`, `/users`, `/roles`, `/sessions`, `/audit`) sınırlıdır. Kullanıcı id değişince Outlet yeniden oluşturularak eski hesap ekran durumu bırakılır. Sidebar alt bilgisinde oturum bitiş zamanı gösterilir.
 
 ### Kullanıcı işlemleri
 
-`Users.tsx` bütün kullanıcıları ve güncel rol kataloğunu yükler. Ad/e-posta/rol araması, aktif-pasif filtresi ve 20 satırlık **istemci** sayfalaması vardır. API'den tüm veri indirilir.
+`Users.tsx` sunucu sayfalamalı `/api/UserManagement/users` ucunu ve güncel rol kataloğunu kullanır (`pageSize=20`, `keepPreviousData`). Ad/e-posta/rol araması ve aktif-pasif filtresi veritabanında çalıştırılır; alan bazlı doğrulama hataları (`fieldErrors`) ilgili form alanlarının altında gösterilir.
 
 - Oluştur: ad, soyad, e-posta, parola/tekrar ve rol seçimi. Boş roller Basic.
 - Bilgi: PUT ile yalnız ad/soyad/e-posta değişir; e-posta username'i de değiştirir ve yönetici onayıyla confirmed sayılır.
@@ -622,21 +635,19 @@ Form hata alınca değerleri korur; busy durumda çift gönderim engellenir. Kul
 
 SuperAdmin/Basic rename/delete düğmeleri gizlidir. SuperAdmin permission formu kapalıdır; yetkisi claim listesiyle kısıtlanmaz. İzin listesi yüklenmeden save yapılmaz. Eski katalog dışı claim görünür kalabilir ve temizlenebilir; yeni gönderimde yalnız katalog değerleri kabul edilir.
 
-Rol değişiminde key/AbortController eski yanıtın yeni seçimi ezmesini engeller. Dirty kontrolü değişiklik olmadan save'i kapatır; başka role geçerken kaydedilmemiş değişiklik uyarısı bulunmaz.
+Rol değişiminde key/AbortController eski yanıtın yeni seçimi ezmesini engeller. Dirty kontrolü değişiklik olmadan save'i kapatır ve başka role geçilirken kaydedilmemiş değişiklik uyarısı (onay modalı) gösterir.
 
-### Oturumlar ve dashboard
+### Oturumlar, dashboard ve denetim günlüğü
 
-Oturum ekranı kullanıcı/e-posta/IP arar, 20 satır sayfalar ve istek bittikten 30 saniye sonra polling yapar. “Bu oturum” düğmesi UI'da kapatma sunmaz; bu, backend'de kendi oturumunu kapatmanın yasak olduğu anlamına gelmez. TokenId ile kill mevcut replacement ardılını da kapatır.
+Oturum ekranı `/api/SessionManagement/sessions` ile sunucu sayfalamalı/aramalı çalışır, görünür sekmede 30 saniyede bir yenilenir ve yenileme durumunu gösterir. “Bu oturum” düğmesi UI'da kapatma sunmaz. TokenId ile kill mevcut replacement ardılını da kapatır.
 
-Dashboard 30 saniye polling, dört sayaç ve son 10 audit gösterir. passiveUsers DTO'da vardır, ayrı kart olarak gösterilmez. Tam audit arama/filtre ekranı yoktur.
+Dashboard görünür sekmede 30 saniye polling, beş sayaç (pasif kullanıcılar dahil), son 10 audit ve `/audit` ekranına geçiş bağlantısı gösterir. Denetim günlüğü (`/audit`) `/api/Audit/logs` üzerinden işlem türü/metin araması, sunucu sayfalaması ve biçimlendirilmiş JSON detay modalı sunar.
 
 ### İstemci altyapısı
 
-`api.ts` sabit `/api`, same-origin credentials, no-store, 20 saniye timeout kullanır. Validation dizi/sözlüğünü ayrıştırır; 401 kimliği temizler, 403 arka planda restore eder. `restorePromise` eşzamanlı bootstrap'ı birleştirir. `authStore.ts` kullanıcı/CSRF/expiry'yi yalnız modül belleğinde tutar; cookie JavaScript tarafından okunmaz. Eski `localStorage.auth_tokens` silinir.
+`api.ts` sabit `/api`, same-origin credentials, no-store, 20 saniye timeout kullanır. `ApiError` alan bazlı `fieldErrors` sözlüğünü korur; `409`, `429`, `5xx`, `204` ve zaman aşımı durumları için açık Türkçe mesajlar üretir. `revision` kimlik değişimlerinde artırılarak eski 401 yanıtlarının yeni oturumu silmesi engellenir; 401 cross-tab yayın yapar. `authStore.ts` shallow-equality ile gereksiz re-render'ları önler.
 
-`useResource` endpoint değişiminde/unmount'ta abort eder; polling üst üste yığılmaz, geçici hatada son başarılı veri ve hata birlikte gösterilebilir. Modal native dialog'dur; feedback alert/status, skip link, caption ve reduced-motion desteği bulunur.
-
-Modern `AbortSignal.any/timeout`, native dialog ve BroadcastChannel kullanılır; eski browser/polyfill test matrisi tanımlı değildir. TypeScript strict/strictNullChecks etkin değildir. jsdom testleri gerçek focus/top-layer, CSS ve bütün sekme davranışını kanıtlamaz.
+`useResource` görünürlük duyarlı polling (`document.visibilityState === 'visible'`), `refreshing` göstergesi ve `keepPreviousData` destekler. Modal native `<dialog>` kullanır (`aria-busy`, backdrop tıklama kapatması). `tsconfig.app.json` ve `tsconfig.node.json` açık `"strict": true` ile derlenir. jsdom testleri gerçek focus/top-layer, CSS ve bütün tarayıcı E2E davranışını kanıtlamaz.
 
 <a id="consistency"></a>
 ## 14. Transaction, audit ve hatalar
@@ -654,7 +665,7 @@ Global exception middleware ham exception'ı sunucu loguna trace id ile yazar. E
 
 ### Backend
 
-Testler gerçek PostgreSQL ve migration kullanır; in-memory EF değildir. Güncel backend suite 68 vakadır; başlangıçta 18, A turu sonunda 26 vaka vardı. Bootstrap/Audit/Session partial dosyaları aynı xUnit sınıfını paylaşır; DB'yi silen sınıflar paralel çalışmaz. Her test `EnsureDeletedAsync` + `MigrateAsync` ile hedef DB'yi yeniden oluşturur. `AUTH_TEST_DATABASE` zorunludur, DB adı case-sensitive `_tests` ile bitmelidir. Yetkili test rolü DB silip oluşturabilmelidir.
+Testler gerçek PostgreSQL ve migration kullanır; in-memory EF değildir. Güncel backend suite **78 vakadır** (başlangıç 18 → A turu 26 → B turu 68 → C turu 78). C turu ek kapsamı: `/health/live` ve `/health/ready` anonim doğrulaması, kullanıcı/oturum/audit sunucu sayfalaması ve filtreleri, `SqlQueryCounterInterceptor` ile N+1 yokluğu kanıtı, yeni yönetim uçlarında anonim 401/Basic 403 matrisi, `[NotEmptyGuid]` doğrulaması, `AssignRoles` tekrar/boşluk temizliği, kullanıcıya atanmış rolü silme koruması, refresh replay `RefreshTokenReplayDetected` audit kaydı ve `429` yanıtında `Retry-After` + JSON gövdesi.
 
 ```powershell
 $env:AUTH_TEST_DATABASE = 'Host=localhost;Port=5432;Database=authserver_tests;Username=test;Password=<yalniz-test-parolasi>'
@@ -676,7 +687,7 @@ npm test --prefix AuthServer-AdminPanel
 npm audit --prefix AuthServer-AdminPanel --audit-level=low
 ```
 
-10 auth istemcisi + 6 React/jsdom testi vardır. Gerçek TypeScript modülleri/sayfalar derlenir; kopya auth mantığı test edilmez. Restore, tek bootstrap, geçici hata, CSRF retry, mutation 500 retry olmaması, logout, 401/kimlik değişimi, deep link, form PUT/hata koruması, arama/sayfalama, gecikmiş rol ve tek session kill kapsanır.
+14 auth istemcisi + 11 React/jsdom testi olmak üzere toplam **25 panel testi** vardır. Gerçek TypeScript modülleri/sayfalar derlenir; kopya auth mantığı test edilmez. Restore, tek bootstrap, geçici hata, CSRF retry, mutation 500 retry olmaması, logout, 401/kimlik değişimi, stale-401 revision koruması, 409/204, `loginSession`, `authStore` shallow-equality, deep link, demoted kullanıcı görünümü, login form/field error/redirect koruması, dashboard 5 kart, kullanıcı PUT/sunucu sayfalaması, gecikmiş rol yanıtı, kaydedilmemiş rol değişikliği onay modalı, oturum iptali ve denetim günlüğü filtre/detay modalı kapsanır.
 
 Native dialog metotları stub, BroadcastChannel testte kapalıdır. Gerçek cookie/ağ/HTTPS, görsel responsive/focus ve tam browser E2E ayrı doğrulamadır. `tests/preview-server.mjs` sahte verili loopback fixture'dır; gerçek güvenlik testi değildir.
 
@@ -718,7 +729,7 @@ Nginx template istemciden gelen X-Forwarded-Proto'yu kopyalamaz; dağıtım ayar
 
 `X-Forwarded-For` işlenmez. Audit ve limiter doğrudan peer IP görür; Nginx arkasındaki kullanıcılar aynı havuzu paylaşabilir. Limiter süreç içidir; çok instance ortak kota/revocation cache tasarımı sağlanmış değildir.
 
-Nginx nosniff, no-referrer ve CSP ekler: script/connect self, frame-ancestors none, inline style izni. CSP XSS'i tek başına ortadan kaldırmaz. API Dockerfile'ında açık non-root USER seçimi yoktur; imaj/çalıştırma yetkileri, kaynak sınırları, secrets vault, image scanning/signing ve ağ izolasyonu işletim planına eklenmelidir.
+Nginx `server_tokens off`, `gzip`, `index.html` (`no-store`) ve `/assets/` (`immutable`) cache politikası, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` ve `'unsafe-inline'` içermeyen sıkı CSP ekler. API Dockerfile'ı tek aşamalı publish, non-root `USER $APP_UID` ve `/health/ready` healthcheck kullanır. Panel imajı (`nginx:alpine`) halen port 80'de çalışır; imaj digest pinning, secrets vault, image scanning/signing ve ağ izolasyonu işletim planına eklenmelidir.
 
 <a id="operations"></a>
 ## 17. İşletim ve yedekleme
@@ -732,7 +743,7 @@ docker compose logs --tail 100 authadmin-panel
 docker compose exec -T postgres_db pg_isready -U myuser -d AuthServerIdentityDb
 ```
 
-`/health`/readiness endpoint'i mevcut değildir. pg_isready yalnız PostgreSQL kabul durumunu gösterir; uygulama sorgularının doğruluğunu kanıtlamaz. 401/403/409/429/500 oranları, login hataları, DB kapasitesi ve backup başarısı için merkezi metric/alert sistemi repo tarafından kurulmaz.
+API `/health/live` (process liveness) ve `/health/ready` (PostgreSQL bağlantı kontrolü; bağlantı ayrıntısı veya iç hata sızdırmadan `200`/`503`) uçlarını sunar; panel `/health` ucu `200 Healthy` döner. 401/403/409/429/500 oranları, login hataları, DB kapasitesi ve backup başarısı için merkezi metric/alert sistemi repo tarafından kurulmaz.
 
 ### PostgreSQL yedeği
 
@@ -813,8 +824,8 @@ Panelde `request<T>` ve `useResource` kullanın; ayrı token deposu/otomatik mut
 <a id="roadmap"></a>
 ## 20. Sınırlar ve ilerleme sırası
 
-İlk dilimde revoke-all transaction/audit kapsamı, JWT login atomikliği, güncel npm bildirimleri ve tekrarlanabilir PostgreSQL test ortamı ele alındı. B turunda seed atomikliği, stamp epoch/kilit yarışları, 30 günlük aile süresi ve tek hedefli audit tamamlandı. Sıradaki işler sunucu pagination/N+1, validation/hata sözleşmesi, nullability ve gerçek browser E2E kapsamıdır.
+İlk dilimde revoke-all transaction/audit kapsamı, JWT login atomikliği, güncel npm bildirimleri ve tekrarlanabilir PostgreSQL test ortamı ele alındı. B turunda seed atomikliği, stamp epoch/kilit yarışları, 30 günlük aile süresi ve tek hedefli audit tamamlandı. C turunda sıfır derleyici uyarısı (`TreatWarningsAsErrors`), N+1 sorgularının kaldırılması, sunucu sayfalaması/filtreleme, performans indeks migration'ı, `[NotEmptyGuid]` ve MediatR `ValidationBehavior`, rol silme koruması, `429 Retry-After` JSON sözleşmesi, `/health/live` & `/health/ready`, non-root API Dockerfile, sertleştirilmiş Nginx, strict TypeScript, Denetim Günlüğü (`/audit`) ekranı ve erişilebilirlik/yarış düzeltmeleri tamamlandı.
 
-Eksik ürün yetenekleri ayrı tasarım gerektirir: kullanıcı e-posta doğrulama/parola kurtarma, MFA enrollment/challenge/recovery, audit arama, uygulama/tenant izin kataloğu, OIDC/OAuth/SSO, asimetrik anahtar/JWKS ve harici API revocation sözleşmesi.
+Eksik ürün yetenekleri ayrı tasarım gerektirir: kullanıcı e-posta doğrulama/parola kurtarma, MFA enrollment/challenge/recovery, uygulama/tenant izin kataloğu, OIDC/OAuth/SSO, asimetrik anahtar/JWKS ve harici API revocation sözleşmesi.
 
-İşletim eksikleri: readiness/liveness, metric/alert, dağıtık rate limit, secrets/key lifecycle, yedek/restore tatbikatı ve veri retention. Bunlar mevcut kurulumda tamamlanmış varsayılmamalıdır. Ayrıntılı iş sırası ve ilk uygulama dilimi [teknik analiz](PROJECT_ANALYSIS.md) ve [refactoring planında](REFACTORING_PLAN.md) izlenir.
+İşletim eksikleri: merkezi metric/alert, dağıtık rate limit, secrets/key lifecycle, yedek/restore tatbikatı, veri retention ve gerçek tarayıcı E2E. Bunlar mevcut kurulumda tamamlanmış varsayılmamalıdır. Ayrıntılı iş sırası [teknik analiz](PROJECT_ANALYSIS.md) ve [refactoring planında](REFACTORING_PLAN.md) izlenir.

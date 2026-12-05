@@ -175,4 +175,32 @@ Bu aşama büyük ürün/mimari kararıdır; A turunun parçası olarak sessizce
 - [x] İlave hata düzeltmesi: Npgsql'nin iç içe sarılmış 40001/40P01 zinciri 409 olarak eşlenir. Gerçek refresh yarışında 500 yeniden üretildi, düzeltme sonrası 2/2 geçti.
 - [x] Son tam backend **68/68**, panel **16/16**; toplam **84/84**. Build/lint, npm audit 0 ve NuGet taraması başarılı; doküman ve test kanıtları güncel.
 
-B turu tamamlandı. Sıradaki aşama **C1–C4**: sunucu sayfalaması/N+1, doğrulama ve hata sözleşmesi, nullability/strict derleme ve mimari sınırların sadeleştirilmesi. D–F ürün/işletim işleri ayrıca açık kalır.
+B turu tamamlandı. Sıradaki aşama **C1–C4** ile birlikte yüksek getirili **F1**, **D4** (salt-okunur denetim günlüğü) ve **D8** (panel erişilebilirlik/kullanılabilirlik/strict TS) işleridir.
+
+## Üçüncü tur — C1–C4, F1 ve D4/D8 uygulama planı (6 Aralık 2026, başlangıç `cf7113c`)
+
+### Başlangıç kanıtları (`cf7113c`)
+- Backend `.NET 10.0.404` Release build: **0 hata, 66 uyarı** (ağırlıkla `CS8618`, `CS8601`, `CS8602`, `CS8620`, `CS8625`).
+- Backend PostgreSQL 16 entegrasyon testleri: **68/68 geçti** (27 sn), NuGet vulnerable taraması 0 bildirim.
+- AdminPanel: Build, lint ve **16/16 test geçti**; ancak `npm audit --audit-level=low` **4 yeni güvenlik açığı** (`cross-spawn` critical, `react-router` high, `minimatch` moderate/low) nedeniyle başarısız.
+- Performans/mimari bulgular: `GetUsersWithRolesHandler` içinde 1+N rol sorgusu, `GetActiveSessionsHandler` içinde unmapped `FullName` yüzünden tam `AspNetUsers` satırı çekimi, `GetDashboardStatsHandler` içinde `u.Id.ToString()` taraması ve çift kullanıcı sayımı, `PermissionAuthorizationHandler` içinde 1+N rol/claim sorgusu, `AuditLogs`/`RefreshTokens`/`AspNetUsers` üzerinde eksik indeksler, `Application.csproj` içinde kullanılmayan `JwtBearer` paketi, global namespace'te 2 sınıf, `AdminSessionController` içinde doğrudan `AppDbContext` bağımlılığı ve 3 yerde tekrarlanan `Permissions` reflection kodu.
+- Doğrulama/hata bulguları: `Guid.Empty` komutlarda reddedilmiyor, `AssignRolesHandler` tekrarlı/boşluklu rolleri temizlemiyor, `DeleteRoleHandler` kullanıcılara atanmış rolleri sessizce siliyor, `429 TooManyRequests` JSON gövdesi ve `Retry-After` başlığı döndürmüyor, panel `ApiError` alan bazlı (`fieldErrors`) doğrulama anahtarlarını düşürüyor.
+- Operasyon/panel bulguları: `/health/live` ve `/health/ready` yok; API ve panel Dockerfile'ları root çalışıyor ve eksik `.dockerignore` nedeniyle gereksiz dosyalar build context'e giriyor; `nginx.conf` gzip/cache/güvenlik başlıkları eksik; panelde sunucu sayfalaması, denetim günlüğü ekranı, kaydedilmemiş değişiklik uyarısı, gizli sekmede polling durdurma ve `Dashboard`/`Login`/`Sidebar` testleri eksik.
+
+### Planlanan iş dilimleri ve kabul kriterleri
+
+- [x] **S0. Panel güvenlik açığı giderimi:** Uyumlu `package-lock.json` güncellemesi (`npm audit fix`) ile `npm audit --audit-level=low` **0 bildirim**.
+- [x] **C3. Sıfır derleyici uyarısı ve strict gate:** 66→0 backend uyarısı, `Directory.Build.props` ile `TreatWarningsAsErrors=true`, panel `tsconfig.app.json` ve `tsconfig.node.json` dosyalarında açık `"strict": true`.
+- [x] **C4. Mimari sınır ve ölü kod temizliği:** `Permissions.All`/`AllSet`, `RoleNames`, Application'dan `JwtBearer` kaldırılıp API'ye taşınması, global namespace düzeltmeleri, `GetUsersWithRolesHandler` ayrımı, `AdminSessionController` `IApplicationDbContext`/`ITokenService` geçişi, `ITransientFaultDetector` ile Npgsql soyutlaması, ölü kod/using/boş klasör temizliği.
+- [x] **C1. N+1 kaldırma, sunucu sayfalaması/filtreleme ve veritabanı indeksleri:**
+  - `GetUsersWithRolesHandler`, `GetActiveSessionsHandler`, `GetDashboardStatsHandler`, `CreateUserByAdminHandler`, `AssignRolesHandler`, `PermissionAuthorizationHandler` sorgu optimizasyonu (N+1 = 0; `SqlQueryCounterInterceptor` ile doğrulandı).
+  - Geriye uyumlu sunucu sayfalamalı/filtreli yeni uçlar: `GET /api/usermanagement/users`, `GET /api/sessionmanagement/sessions`, `GET /api/audit/logs` (`PagedResponse<T>`, `maxPageSize=100`).
+  - `AuditLogConfiguration`, `AppUserConfiguration`, `RefreshTokenConfiguration` + `20261205212108_PerformanceIndexesAndColumnConstraints` migration (`HasPendingModelChanges == false`).
+- [x] **C2. Doğrulama, iş kuralları ve tutarlı hata sözleşmesi:**
+  - MediatR `ValidationBehavior<,>` + `[NotEmptyGuid]`, e-posta/ad/rol adı trim ve büyük-küçük harf tutarlılığı, `AssignRolesHandler` tekrar/boşluk temizliği + diff, `DeleteRoleHandler` kullanımda rol silme koruması, `UpdateRolePermissionsHandler` diff tabanlı claim güncellemesi, `429 Retry-After` + JSON gövde, replay `RefreshTokenReplayDetected` audit kaydı.
+- [x] **F1 & Konteyner/Nginx sertleştirme:**
+  - `GET /health/live` ve `GET /health/ready`, kök `.dockerignore`, tek aşamalı non-root `$APP_UID` API `Dockerfile` + `HEALTHCHECK`, `docker-compose.yml` healthcheck bağımlılığı, `nginx.conf` gzip + cache + sıkı CSP (`style-src 'self'`) + `X-Frame-Options` + `Permissions-Policy` + proxy timeouts (`nginx -t` geçti).
+- [x] **D4 & D8. AdminPanel sunucu sayfalaması, Denetim Günlüğü ekranı, yarış/hata düzeltmeleri ve erişilebilirlik:**
+  - `api.ts` `fieldErrors`, `409`/`5xx`/`204`/`TimeoutError`, stale-401 `revision` yarışı, arka plan `auth.error` düzeltmesi, 401 cross-tab yayını; `authStore.ts` shallow-equality; `AuthContext.tsx` memoization + `retry` yükleme durumu; `useResource.ts` görünürlük duyarlı polling + `refreshing` + `keepPreviousData`.
+  - `Users.tsx` ve `Sessions.tsx` sunucu sayfalaması, yeni `AuditLogs.tsx` (`/audit`), `Roles.tsx` kaydedilmemiş değişiklik onay modalı ve katalog yükleme düzeltmesi, `Dashboard.tsx` 5 kart (pasif kullanıcılar dahil) ve başlık hiyerarşisi, `Sidebar.tsx` oturum bitişi, WCAG AA kontrast ve ARIA/klavye erişilebilirliği.
+- [x] **Doğrulama ve dokümantasyon:** Backend **78/78** (68→78), panel **25/25** (16→25), toplam **103/103** test geçti; Release build **0 hata / 0 uyarı** (`TreatWarningsAsErrors=true`); `npm audit` **0**, NuGet vulnerable **0**, Compose/Nginx `nginx -t` başarılı; tüm belgeler son duruma eşitlendi.

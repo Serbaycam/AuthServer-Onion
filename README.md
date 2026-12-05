@@ -10,7 +10,7 @@ Bu repo özel bir kimlik API'sidir. OIDC/OAuth 2.0 discovery, authorization code
 
 | Belge | İçerik |
 |---|---|
-| [Ayrıntılı proje rehberi](docs/PROJECT_GUIDE.md) | Mimari, kurulum, tüm ayarlar, veri modeli, oturum akışları, 23 endpoint, panel, geliştirme, test, dağıtım ve sorun giderme |
+| [Ayrıntılı proje rehberi](docs/PROJECT_GUIDE.md) | Mimari, kurulum, tüm ayarlar, veri modeli, oturum akışları, 28 endpoint, panel, geliştirme, test, dağıtım ve sorun giderme |
 | [Güncel teknik analiz](docs/PROJECT_ANALYSIS.md) | Kaynak kodla desteklenen bulgular, öncelikler, test kanıtları ve geliştirme önerileri |
 | [Oturum güvenliği tasarımı](docs/SESSION_SECURITY_DESIGN.md) | Security stamp, sıralı kullanıcı kilitleri, 30 günlük aile süresi ve güvenli migration kararı |
 | [Refactoring ve özellik planı](docs/REFACTORING_PLAN.md) | Öncelikli iş dilimleri, eksik özellikler, kabul kriterleri ve ilk uygulama turu |
@@ -18,7 +18,7 @@ Bu repo özel bir kimlik API'sidir. OIDC/OAuth 2.0 discovery, authorization code
 | [Refresh ve oturum kapatma](docs/REFRESH_SESSION_ANALYSIS.md) | Rotation zinciri ve eski oturum kaydından kapatma düzeltmesinin geçmişi |
 | [İlk refactoring](docs/REFACTORING.md) | İlk güvenlik iyileştirmelerinin tarihsel kaydı; bazı panel açıklamaları eski sürüme aittir |
 
-Güncel rehber ve analiz, **26 Kasım 2026** tarihinde `9f08e66` kaynak sürümü incelenerek hazırlanmış ve bu çalışmadaki A ve B refactoring dilimlerine göre güncellenmiştir. Eski belgelerdeki test sonuçları ve ortam kısıtları kendi inceleme tarihlerine aittir.
+Güncel rehber ve analiz, **6 Aralık 2026** tarihinde tamamlanan **C1–C4**, **F1** ve **D4/D8** refactoring dilimlerine göre güncellenmiştir. Eski belgelerdeki test sonuçları ve ortam kısıtları kendi inceleme tarihlerine aittir.
 
 ## Mimari
 
@@ -29,8 +29,8 @@ Güncel rehber ve analiz, **26 Kasım 2026** tarihinde `9f08e66` kaynak sürüm�
 | `AuthServer.Identity.Persistence` | EF Core/PostgreSQL, Identity store, migration, seed ve yönetim transaction davranışı |
 | `AuthServer.Identity.Infrastructure` | JWT üretimi, audit, istek sahibi bilgisi ve permission handler |
 | `AuthServer.Identity.API` | HTTP sözleşmeleri, JWT/cookie doğrulama, CSRF, rate limit ve middleware |
-| `AuthServer.Identity.Tests` | Gerçek PostgreSQL üzerinde 68 entegrasyon test vakası |
-| `AuthServer-AdminPanel` | React 19, TypeScript 6 ve Vite 8 ile yönetim arayüzü |
+| `AuthServer.Identity.Tests` | Gerçek PostgreSQL üzerinde 78 entegrasyon test vakası |
+| `AuthServer-AdminPanel` | React 19, strict TypeScript 6 ve Vite 8 ile yönetim arayüzü (25 test) |
 
 Domain Identity paketine, Application da Identity/EF Core tiplerine bağlıdır. Katmanlar mevcut modele uyarlanmıştır; framework'ten bütünüyle bağımsız bir Domain değildir.
 
@@ -147,7 +147,7 @@ Remove-Item Env:AUTH_TEST_DATABASE
 
 [GitHub Actions workflow'u](.github/workflows/verify.yml) PostgreSQL 16 ile backend testlerini; panel audit/build/lint/test ve Compose/Nginx yapılandırma kontrollerini tanımlar. Bu, son uzak CI çalışmasının burada doğrulandığı anlamına gelmez. Bu incelemede fiilen çalıştırılan kontroller ve sonuçları [teknik analizde](docs/PROJECT_ANALYSIS.md#verification) kayıtlıdır.
 
-**26 Kasım 2026, B turu yerel sonucu:** PostgreSQL 16 üzerinde **68/68 backend**, panelde **16/16 test**, toplam **84/84**; build/lint başarılı, npm audit **0 bildirim**, NuGet taramasında bilinen açık yok. Seed/session/audit hataları önce başarısız testlerle yeniden üretildi; tam koşuda bulunan iç exception zinciri hatası da düzeltilip bütün suite tekrar geçirildi. Docker/Nginx runtime ve gerçek tarayıcı E2E ayrıca doğrulanmalıdır; kanıtlar [analizde](docs/PROJECT_ANALYSIS.md#verification).
+**6 Aralık 2026, C turu yerel sonucu:** `TreatWarningsAsErrors=true` ile Release build **0 hata / 0 uyarı**; PostgreSQL 16 üzerinde **78/78 backend**, panelde **25/25 test**, toplam **103/103**; strict TypeScript build/lint başarılı, `npm audit --audit-level=low` **0 bildirim**, NuGet taramasında **0 açık**, `docker compose config` ve `nginx:alpine nginx -t` başarılı; kanıtlar [analizde](docs/PROJECT_ANALYSIS.md#verification).
 
 ## Dağıtım ve mevcut sürümden geçiş
 
@@ -158,7 +158,7 @@ Remove-Item Env:AUTH_TEST_DATABASE
 5. Dış HTTPS proxy kurun; `ADMIN_SESSION_REQUIRE_HTTPS=true`, `PANEL_PUBLIC_SCHEME=https` ve yalnız gerekli Docker subnet'ini içeren `TRUSTED_PROXY_NETWORK` ayarlayın. [Adım adım dağıtım](docs/PROJECT_GUIDE.md#deployment).
 6. `auth_keys` volume'unu koruyun. Birden çok API instance aynı Data Protection deposunu/application name'i kullanmalıdır; rate limiter ise halen instance belleğindedir.
 
-`X-Forwarded-For` işlenmez; audit ve rate limit proxy'nin peer IP'sini görebilir. API/panel readiness endpoint'i, merkezi izleme, veri saklama/temizleme politikası ve dağıtık rate limit henüz sağlanmaz. Ayrıntılı işletim ve sorun giderme adımları [proje rehberindedir](docs/PROJECT_GUIDE.md).
+`X-Forwarded-For` işlenmez; audit ve rate limit proxy'nin peer IP'sini görebilir. API `/health/live` ve `/health/ready` uçları ile Compose healthcheck'leri hazırdır; ancak merkezi izleme, veri saklama/temizleme politikası ve dağıtık rate limit henüz sağlanmaz. Ayrıntılı işletim ve sorun giderme adımları [proje rehberindedir](docs/PROJECT_GUIDE.md).
 
 ## Lisans
 
